@@ -188,7 +188,8 @@ void drawText(std::string_view text, float x, float y, float scale, u32 color)
 
 void drawTextCut(std::string_view text, float x, float y, float scale, u32 color, float maxWidth, Cut cut)
 {
-	if (measureText(text, scale) <= maxWidth)
+	float width = measureText(text, scale);
+	if (width <= maxWidth)
 		return drawText(text, x, y, scale, color);
 
 	const float ellipsisWidth = measureText(ELLIPSIS, scale);
@@ -200,12 +201,11 @@ void drawTextCut(std::string_view text, float x, float y, float scale, u32 color
 		return;
 	}
 
-	while (!text.empty() && measureText(text, scale) > maxWidth - ellipsisWidth)
-	{
-		const char* p = text.data();
-		decodeUtf8(p, text.data() + text.size());
-		text.remove_prefix(static_cast<size_t>(p - text.data()));
-	}
+	const char* p = text.data();
+	const char* end = p + text.size();
+	while (p < end && width > maxWidth - ellipsisWidth)
+		width -= getGlyph(decodeUtf8(p, end)).text.width * scale;
+	text.remove_prefix(static_cast<size_t>(p - text.data()));
 	drawText(ELLIPSIS, x, y, scale, color);
 	drawText(text, x + ellipsisWidth, y, scale, color);
 }
