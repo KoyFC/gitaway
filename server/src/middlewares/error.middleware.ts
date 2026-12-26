@@ -1,7 +1,12 @@
 import type { NextFunction, Request, Response } from "express";
+import { HttpError } from "#utils/http-error.js";
 
-// Errors thrown by us (HttpError) or by Express/body-parser carry a numeric `status`.
-function getClientErrorStatus(err: unknown): number | null {
+// Errors thrown by us (HttpError) or by Express carry a numeric `status`. Only ours can be
+// a 5xx: the message of any other could have details that the client must not see.
+function getKnownStatus(err: unknown): number | null {
+  if (err instanceof HttpError) {
+    return err.status;
+  }
   if (typeof err !== "object" || err === null || !("status" in err)) {
     return null;
   }
@@ -14,7 +19,7 @@ function getClientErrorStatus(err: unknown): number | null {
 }
 
 export function errorMiddleware(err: unknown, _req: Request, res: Response, _next: NextFunction) {
-  const status = getClientErrorStatus(err);
+  const status = getKnownStatus(err);
 
   if (status !== null) {
     const message = err instanceof Error ? err.message : "Bad request";

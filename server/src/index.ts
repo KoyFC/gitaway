@@ -5,8 +5,10 @@ import { RepoService } from "#contexts/repos/application/repo.service.js";
 import { GitClient } from "#contexts/repos/infrastructure/git.client.js";
 import { GitRunner } from "#contexts/repos/infrastructure/git-runner.js";
 import { RepoLocationFilesystemRepository } from "#contexts/repos/infrastructure/repo-location.filesystem.repository.js";
+import { isLoopback } from "#utils/client-address.js";
 import { getConfigPath, loadServerConfig } from "#utils/config.js";
 import { createApp } from "#utils/create-app.js";
+import { createServer } from "#utils/create-server.js";
 
 const host = process.env.GITAWAY_HOST ?? "127.0.0.1";
 const port = Number(process.env.GITAWAY_PORT ?? 8420);
@@ -29,10 +31,11 @@ const repoController = new RepoController(repoService);
 
 createApp(app, { authenticator, repoController });
 
-app.listen(port, host, (error) => {
-  // Express 5 also calls this when listening fails
-  if (error) {
-    throw error;
-  }
+if (!isLoopback(host)) {
+  console.warn(`Without HTTPS, anyone in the network of ${host} could read the key and your code`);
+}
+
+// If listening fails, the error is thrown because nothing handles it
+createServer(app).listen(port, host, () => {
   console.log(`API listening on http://${host}:${port}`);
 });

@@ -9,6 +9,7 @@ import { GitClient } from "#contexts/repos/infrastructure/git.client.js";
 import { GitRunner } from "#contexts/repos/infrastructure/git-runner.js";
 import { RepoLocationFilesystemRepository } from "#contexts/repos/infrastructure/repo-location.filesystem.repository.js";
 import { createApp } from "#utils/create-app.js";
+import { createServer } from "#utils/create-server.js";
 
 export type TestResponse = { status: number; body: any };
 
@@ -22,7 +23,7 @@ export async function startTestServer(roots: string[], gitRunner = new GitRunner
   const repoService = new RepoService(new RepoLocationFilesystemRepository(roots), new GitClient(gitRunner));
   const repoController = new RepoController(repoService);
 
-  const server = createApp(express(), { authenticator, repoController }).listen(0, "127.0.0.1");
+  const server = createServer(createApp(express(), { authenticator, repoController })).listen(0, "127.0.0.1");
   await once(server, "listening");
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
@@ -33,5 +34,10 @@ export async function startTestServer(roots: string[], gitRunner = new GitRunner
     return { status: res.status, body: await res.json() };
   }
 
-  return { baseUrl, key, get, close: () => server.close() };
+  function close(): void {
+    server.close();
+    server.closeAllConnections();
+  }
+
+  return { baseUrl, key, get, close };
 }

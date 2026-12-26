@@ -1,23 +1,36 @@
 import type { NextFunction, Request, Response } from "express";
 import type { DeviceAuthenticator } from "#contexts/devices/application/device.authenticator.js";
+import { FailedAttemptLimiter } from "#contexts/devices/application/failed-attempt.limiter.js";
 import { InvalidKeyError } from "#contexts/devices/domain/device.errors.js";
+import { getClientAddress } from "#utils/client-address.js";
 import { HttpError } from "#utils/http-error.js";
 
 const BEARER_REGEX = /^Bearer +(\S+)$/i;
 
-// Rejects with 401 unless the request has a valid "Authorization: Bearer <key>" header
-export function requireDevice(authenticator: DeviceAuthenticator) {
-  return (req: Request, _res: Response, next: NextFunction) => {
+// Rejects with 401 unless the request has a valid "Authorization: Bearer <key>" header,
+// or with 429 after too many failures. A valid key is always accepted, so that someone
+// in the same network can't lock the owner out.
+export function requireDevice(authenticator: DeviceAuthenticator, limiter = new FailedAttemptLimiter()) {
+  function reject(req: Request, res: Response, message: string): never {
+    const waitSeconds = limiter.recordFailure(getClientAddress(req));
+    if (waitSeconds > 0) {
+      res.set("Retry-After", String(waitSeconds));
+      throw new HttpError(429, "Too many failed attempts");
+    }
+    throw new HttpError(401, message);
+  }
+
+  return (req: Request, res: Response, next: NextFunction) => {
     const key = req.headers.authorization?.match(BEARER_REGEX)?.[1];
     if (!key) {
-      throw new HttpError(401, "Authorization header must be: Bearer <key>");
+      reject(req, res, "Authorization header must be: Bearer <key>");
     }
 
     try {
       authenticator.authenticate(key);
     } catch (error) {
       if (error instanceof InvalidKeyError) {
-        throw new HttpError(401, error.message);
+        reject(req, res, error.message);
       }
       throw error;
     }
