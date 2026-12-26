@@ -27,6 +27,10 @@
     "#routes/*": {
       "development": "./src/routes/*",
       "default": "./dist/routes/*"
+    },
+    "#contexts/*": {
+      "development": "./src/contexts/*",
+      "default": "./dist/contexts/*"
     }
   },
   "dependencies": {
