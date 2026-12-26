@@ -48,6 +48,10 @@ private:
 	// Asks the server for the content of the current screen
 	void load();
 	void finishLoad();
+	// Same as loading, but the current content stays on screen meanwhile
+	void startRefresh();
+	void finishRefresh();
+	void scheduleRefresh(bool failed);
 	bool parseResponse();
 	void fail(std::string message);
 	bool readConfig();
@@ -72,6 +76,12 @@ private:
 	Screen screen = Screen::Repos;
 	State state = State::Loading;
 	std::string errorMessage;
+
+	bool isRefreshing = false;
+	bool hasRefreshFailed = false;
+	uint64_t nextRefreshTime = 0;
+	// To do nothing if the response is the same as the last one
+	size_t lastBodyHash = 0;
 
 	Config config;
 	HttpRequest request;

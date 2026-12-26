@@ -127,6 +127,8 @@ The key is stored as plain text. If you lose the SD card, delete the device from
 
 You can also touch a row to select it, and touch it again to open it.
 
+The list of files and the diff reload by themselves every 5 seconds, without losing your place. The list of repos only reloads with X.
+
 In the list of files, the green letter is what is staged and the orange one is what is not. They are the same letters as in `git status --short`. If a file has both, what is not staged opens first.
 
 ### Limits

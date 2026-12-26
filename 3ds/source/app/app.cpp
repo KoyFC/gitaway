@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 
 namespace {
 
@@ -14,6 +15,9 @@ namespace color = ui::color;
 
 constexpr char CONFIG_PATH[] = "sdmc:/3ds/gitaway/config.txt";
 constexpr size_t MAX_CONFIG_BYTES = 4096;
+
+// Counted from the end of the last one
+constexpr uint64_t REFRESH_INTERVAL_MS = 5'000;
 
 constexpr float MARGIN = 10.0f;
 constexpr float BAR_HEIGHT = 24.0f;
@@ -76,7 +80,7 @@ std::string getStatusMessage(int status, const std::string& serverMessage, bool 
 		return "The server rejected the key. Check \"key\" in config.txt, and that the server was restarted "
 			"after adding the device.";
 	case 404:
-		return isDiff ? "The file has no changes on this side any more. Go back and reload the list."
+		return isDiff ? "The file has no changes on this side any more. Go back to the list."
 			: "The repo was not found. Go back and reload the list.";
 	case 504:
 		return "Git took too long on the PC. Try again in a moment.";
@@ -178,10 +182,13 @@ void drawBar(std::string_view title, std::string_view note = {})
 	ui::drawTextCut(title, MARGIN, 4.0f, ui::BODY, color::ACCENT, ui::BOTTOM_WIDTH - 3.0f * MARGIN - noteWidth, ui::Cut::Start);
 }
 
-void drawFooter(std::string_view text)
+void drawFooter(std::string_view text, bool hasRefreshFailed = false)
 {
 	ui::drawRect(0.0f, FOOTER_Y, ui::BOTTOM_WIDTH, ui::SCREEN_HEIGHT - FOOTER_Y, color::BAR);
-	ui::drawText(text, MARGIN, FOOTER_Y + 4.0f, ui::SMALL, color::MUTED);
+	if (hasRefreshFailed)
+		ui::drawText("Can't update, trying again...   B Back", MARGIN, FOOTER_Y + 4.0f, ui::SMALL, color::ERROR);
+	else
+		ui::drawText(text, MARGIN, FOOTER_Y + 4.0f, ui::SMALL, color::MUTED);
 }
 
 void drawScrollBar(float x, float y, float height, float position, int visible, int count)
@@ -221,6 +228,11 @@ void App::update(const Input& input)
 {
 	if (state == State::Loading && request.update(getTimeMs()))
 		finishLoad();
+	if (isRefreshing && request.update(getTimeMs()))
+		finishRefresh();
+	// Not in the list of repos, because the server has to search all its folders
+	if (state == State::Ready && screen != Screen::Repos && !isRefreshing && getTimeMs() >= nextRefreshTime)
+		startRefresh();
 
 	if (input.down & KEY_B)
 		return goBack();
@@ -245,6 +257,7 @@ void App::update(const Input& input)
 void App::load()
 {
 	request.reset();
+	isRefreshing = false;
 	state = State::Loading;
 
 	// Only here, so that a repo from one server is never asked to another one
@@ -278,36 +291,93 @@ void App::finishLoad()
 
 	request.reset();
 	state = State::Ready;
+	scheduleRefresh(false);
 }
 
+void App::startRefresh()
+{
+	if (!network::isWifiConnected() || !network::startSockets())
+		return scheduleRefresh(true);
+	isRefreshing = true;
+	request.start(config, getTarget(), getTimeMs());
+}
+
+void App::finishRefresh()
+{
+	const bool isNetworkError = request.getError() != HttpError::None;
+	const int status = request.getStatus();
+	isRefreshing = false;
+
+	// The content is not valid any more, as when the file was committed
+	if (status >= 400 && status < 500)
+		return fail(getStatusMessage(status, parseErrorMessage(request.getBody()), screen == Screen::Diff));
+
+	const bool isUpdated = status == 200 && parseResponse();
+	request.reset();
+	if (isNetworkError)
+		network::stopSockets();
+	scheduleRefresh(!isUpdated);
+}
+
+void App::scheduleRefresh(bool failed)
+{
+	hasRefreshFailed = failed;
+	nextRefreshTime = getTimeMs() + REFRESH_INTERVAL_MS;
+}
+
+// If it returns false, the previous content has not changed
 bool App::parseResponse()
 {
+	const std::string_view body = request.getBody();
+	const size_t bodyHash = std::hash<std::string_view>()(body);
+	if (state == State::Ready && bodyHash == lastBodyHash)
+		return true;
+
 	switch (screen)
 	{
 	case Screen::Repos:
-		if (!parseRepoList(request.getBody(), repoList))
+	{
+		RepoList newList;
+		if (!parseRepoList(body, newList))
 			return false;
+		repoList = std::move(newList);
 		repoView.setCount(static_cast<int>(repoList.repos.size()));
-		return true;
+		break;
+	}
 	case Screen::Files:
-		if (!parseRepoStatus(request.getBody(), repoStatus))
+	{
+		RepoStatus newStatus;
+		if (!parseRepoStatus(body, newStatus))
 			return false;
+		// Other files can appear before the selected one
+		const std::string selectedPath = repoStatus.files.empty() ? "" : getFile().path;
+		repoStatus = std::move(newStatus);
 		fileView.setCount(static_cast<int>(repoStatus.files.size()));
-		return true;
+		for (int i = 0; i < fileView.count; i++)
+			if (repoStatus.files[static_cast<size_t>(i)].path == selectedPath)
+				fileView.move(i - fileView.selected);
+		break;
+	}
 	case Screen::Diff:
-		if (!parseFileDiff(request.getBody(), diff))
+	{
+		FileDiff newDiff;
+		if (!parseFileDiff(body, newDiff))
 			return false;
+		diff = std::move(newDiff);
 		patch.set(std::move(diff.patch).value_or(""));
 		diff.patch.reset();
 		scrollDiff(0.0f, 0.0f);
-		return true;
+		break;
 	}
-	return false;
+	}
+	lastBodyHash = bodyHash;
+	return true;
 }
 
 void App::fail(std::string message)
 {
 	request.reset();
+	isRefreshing = false;
 	errorMessage = std::move(message);
 	state = State::Failed;
 }
@@ -354,6 +424,10 @@ void App::goBack()
 
 	// The previous screen still has its content
 	request.reset();
+	isRefreshing = false;
+	hasRefreshFailed = false;
+	// It could have changed while it was not on screen
+	nextRefreshTime = 0;
 	state = State::Ready;
 	if (screen == Screen::Diff)
 	{
@@ -403,6 +477,7 @@ void App::openSelected()
 	{
 		screen = Screen::Files;
 		fileView = {};
+		repoStatus = {};
 	}
 	else
 	{
@@ -604,7 +679,7 @@ void App::drawFileList() const
 		if (file.unstaged)
 			ui::drawText(getStateLetter(*file.unstaged), unstagedX, y + 4.0f, ui::BODY, color::UNSTAGED);
 	});
-	drawFooter("A Open   B Back   X Reload   L/R Page");
+	drawFooter("A Open   B Back   X Reload   L/R Page", hasRefreshFailed);
 }
 
 void App::drawDiffDetails() const
@@ -639,5 +714,5 @@ void App::drawDiffDetails() const
 			+ std::to_string(std::min(firstColumn + VISIBLE_COLUMNS, columnCount)) + " of " + std::to_string(columnCount);
 		ui::drawText(position, MARGIN, 194.0f, ui::SMALL, color::MUTED);
 	}
-	drawFooter("Pad Scroll   L/R Page   B Back   X Reload");
+	drawFooter("Pad Scroll   L/R Page   B Back   X Reload", hasRefreshFailed);
 }
