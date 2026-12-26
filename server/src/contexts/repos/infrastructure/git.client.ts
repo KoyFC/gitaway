@@ -1,9 +1,27 @@
+import { lstat, realpath } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { parseDiff, type ParsedDiff } from "#contexts/repos/infrastructure/diff-parser.js";
 import type { GitRunner } from "#contexts/repos/infrastructure/git-runner.js";
 import { parseStatus, type ParsedStatus } from "#contexts/repos/infrastructure/status-parser.js";
 
 const MAX_LINE_BYTES = 8192;
 const MAX_CONFIG_BYTES = 256 * 1024;
 const MAX_STATUS_BYTES = 16 * 1024 * 1024;
+// Much more than what we return, because long lines are cut after reading them
+const MAX_DIFF_BYTES = 4 * 1024 * 1024;
+
+// They fix the format, whatever the user's git settings are, and turn off external programs
+const DIFF_OPTIONS = [
+  "--no-ext-diff",
+  "--no-textconv",
+  "--no-color",
+  "--no-relative",
+  "--unified=3",
+  "--inter-hunk-context=0",
+  "--find-renames",
+  "--submodule=short",
+  "--ignore-submodules=dirty",
+];
 
 export class GitClient {
   constructor(private runner: GitRunner) {}
@@ -43,6 +61,51 @@ export class GitClient {
     });
 
     return { ...parseStatus(stdout), truncated };
+  }
+
+  // The paths must come from getStatus. A renamed file needs the old one too,
+  // or git shows it as a new file.
+  async getDiff(path: string, filePaths: string[], staged: boolean): Promise<ParsedDiff> {
+    const args = ["diff", ...(staged ? ["--cached"] : []), ...DIFF_OPTIONS, "--", ...filePaths];
+
+    return this.runDiff(path, args);
+  }
+
+  // git diff ignores untracked files, so they are compared with an empty one
+  async getUntrackedDiff(path: string, filePath: string): Promise<ParsedDiff> {
+    // The "./" is for a file called "-", which would mean the standard input
+    return this.runDiff(path, ["diff", "--no-index", ...DIFF_OPTIONS, "--", "/dev/null", `./${filePath}`], [1]);
+  }
+
+  // Returns null if it's not there any more, or if it's outside the repo
+  async getUntrackedType(path: string, filePath: string): Promise<"file" | "symlink" | "submodule" | null> {
+    const fullPath = join(path, filePath);
+    try {
+      if ((await realpath(dirname(fullPath))) !== dirname(fullPath)) {
+        return null;
+      }
+      const stats = await lstat(fullPath);
+      if (stats.isSymbolicLink()) {
+        return "symlink";
+      }
+      // git only lists an untracked folder, instead of its files, if it's another repo
+      if (stats.isDirectory()) {
+        return "submodule";
+      }
+      return stats.isFile() ? "file" : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async runDiff(path: string, args: string[], okCodes: number[] = []): Promise<ParsedDiff> {
+    const { stdout, truncated } = await this.runner.run(path, args, {
+      maxBytes: MAX_DIFF_BYTES,
+      okCodes,
+      config: await this.getDisabledFilters(path),
+    });
+
+    return parseDiff(stdout, truncated);
   }
 
   // Filters (Git LFS, for example) are programs that git runs on the files
