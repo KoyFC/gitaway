@@ -4,6 +4,7 @@ void testJsonReader();
 void testApi();
 void testConfig();
 void testHttpRequest();
+void testPatch();
 
 int main()
 {
@@ -11,6 +12,7 @@ int main()
 	testApi();
 	testConfig();
 	testHttpRequest();
+	testPatch();
 
 	if (failures > 0)
 	{
