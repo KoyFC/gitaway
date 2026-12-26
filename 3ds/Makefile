@@ -9,7 +9,7 @@ include $(DEVKITARM)/3ds_rules
 
 TARGET		:=	gitaway
 BUILD		:=	build
-SOURCES		:=	source
+SOURCES		:=	source source/core source/app
 
 APP_TITLE	:=	gitaway
 APP_DESCRIPTION	:=	Code and git diff viewer
@@ -41,11 +41,21 @@ export LIBPATHS	:=	$(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 
 export _3DSXFLAGS += --smdh=$(OUTPUT).smdh
 
-.PHONY: all clean
+# The code in source/core doesn't use the console, so it can be tested on the PC.
+HOSTCXX		?=	g++
+TEST_SOURCES	:=	$(wildcard source/core/*.cpp tests/*.cpp)
+
+.PHONY: all test clean
 
 all:
 	@mkdir -p $(BUILD)
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
+
+test:
+	@mkdir -p $(BUILD)
+	@$(HOSTCXX) -std=gnu++20 -g -Wall -Wextra $(TEST_FLAGS) \
+		-Isource/core $(TEST_SOURCES) -o $(BUILD)/tests
+	@$(BUILD)/tests
 
 clean:
 	@rm -rf $(BUILD) $(OUTPUT).3dsx $(OUTPUT).smdh $(OUTPUT).elf
