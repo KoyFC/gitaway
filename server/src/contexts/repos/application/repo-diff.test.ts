@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { GitRunner } from "#contexts/repos/infrastructure/git-runner.js";
 import { createTempDir, TestRepo } from "#utils/test-repo.js";
 import { startTestServer } from "#utils/test-server.js";
 
@@ -244,6 +255,23 @@ test("external diffs and converters are not run", async () => {
   assert.equal((await getDiff("programs", "a.txt")).patch, "@@ -1 +1 @@\n-a\n+b\n");
   assert.equal((await getDiff("programs", "new.txt")).patch, "@@ -0,0 +1 @@\n+new\n");
   assert.deepEqual(markers.map((marker) => existsSync(marker)), [false, false, false, false]);
+});
+
+test("asking for a diff doesn't write the index", async () => {
+  const repo = new TestRepo(join(root, "read-only"));
+  repo.write("a.txt", "a\n");
+  repo.commitAll();
+  repo.write("a.txt", "b\n");
+  repo.git("add", "-A");
+  // Same content with another date, which is when git diff refreshes the index
+  utimesSync(join(repo.path, "a.txt"), 0, 0);
+  const indexPath = join(repo.path, ".git", "index");
+  const index = readFileSync(indexPath);
+
+  await getDiff("read-only", "a.txt", true);
+  await new GitRunner().run(repo.path, ["diff", "--", "a.txt"], { maxBytes: 1000 });
+
+  assert.deepEqual(readFileSync(indexPath), index);
 });
 
 test("invalid parameters", async () => {

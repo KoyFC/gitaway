@@ -27,6 +27,8 @@ const FIXED_CONFIG: [string, string][] = [
   ["core.hooksPath", "/dev/null"],
   // Bigger files are reported as binary instead of being loaded in memory
   ["core.bigFileThreshold", "16m"],
+  // git diff ignores GIT_OPTIONAL_LOCKS and would write the index
+  ["diff.autoRefreshIndex", "false"],
   ["diff.renames", "true"],
   ["status.renames", "true"],
   ["diff.suppressBlankEmpty", "false"],
