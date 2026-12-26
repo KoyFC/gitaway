@@ -1,0 +1,1261 @@
+diff --git a/Makefile.3ds b/Makefile.3ds
+index 3c4d4265ad0b3b9c3925bdb51bd7027236f2cb8a..b7ebb9d183d7cdbb45a1b6d54a6e5a853ef4ec7c 100644
+--- a/Makefile.3ds
++++ b/Makefile.3ds
+@@ -8,7 +8,7 @@ AR := $(PREFIX)ar
+ 
+ BUILD := build/3ds
+ OUTPUT := $(BUILD)/libts3ds.a
+-SOURCES := src/ts3ds.c src/ts3ds_state.c src/ts3ds_platform.c \
++SOURCES := src/ts3ds_net.c src/ts3ds.c src/ts3ds_state.c src/ts3ds_platform.c \
+ 	src/ts3ds_sync.c src/ts3ds_backend_unavailable.c \
+ 	src/ts3ds_backend_microlink.c src/ts3ds_microlink_shim.c \
+ 	src/ts3ds_lwip_tcp.c \
+@@ -58,7 +58,7 @@ CPPFLAGS := -Iinclude -Isrc -Icomponents/microlink/src \
+ 	-Ithird_party/cjson \
+ 	-Icomponents/microlink/components/wireguard_lwip/src/crypto/refc \
+ 	-I$(DEVKITPRO)/libctru/include \
+-	-I$(DEVKITPRO)/portlibs/3ds/include -D__3DS__ \
++	$(MBEDTLS_FLAGS) -D__3DS__ \
+ 	-DTS3DS_ENABLE_MICROLINK
+ CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -Werror \
+ 	-march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft \
+@@ -83,28 +83,30 @@ $(OUTPUT): $(OBJECTS)
+ 
+ $(BUILD)/%.o: %.c
+ 	@mkdir -p $(dir $@)
+-	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
++	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
+ 
+ $(BUILD)/third_party/lwip/%.o: third_party/lwip/%.c
+ 	@mkdir -p $(dir $@)
+-	$(CC) $(PRIVATE_LWIP_CPPFLAGS) $(PRIVATE_LWIP_CFLAGS) -c $< -o $@
++	$(CC) $(PRIVATE_LWIP_CPPFLAGS) $(PRIVATE_LWIP_CFLAGS) -MMD -MP -c $< -o $@
+ 
+ $(BUILD)/ports/3ds/lwip/ts3ds_lwip_port.o: ports/3ds/lwip/ts3ds_lwip_port.c
+ 	@mkdir -p $(dir $@)
+-	$(CC) $(PRIVATE_LWIP_CPPFLAGS) $(PRIVATE_LWIP_CFLAGS) -c $< -o $@
++	$(CC) $(PRIVATE_LWIP_CPPFLAGS) $(PRIVATE_LWIP_CFLAGS) -MMD -MP -c $< -o $@
+ 
+ $(BUILD)/src/ts3ds_lwip_tcp.o: src/ts3ds_lwip_tcp.c
+ 	@mkdir -p $(dir $@)
+ 	$(CC) $(PRIVATE_LWIP_CPPFLAGS) -Iports/3ds/lwip/include \
+-		$(PRIVATE_LWIP_CFLAGS) -c $< -o $@
++		$(PRIVATE_LWIP_CFLAGS) -MMD -MP -c $< -o $@
+ 
+ $(BUILD)/src/ts3ds_wireguard.o: src/ts3ds_wireguard.c
+ 	@mkdir -p $(dir $@)
+-	$(CC) $(PRIVATE_WG_CPPFLAGS) $(PRIVATE_WG_CFLAGS) -c $< -o $@
++	$(CC) $(PRIVATE_WG_CPPFLAGS) $(PRIVATE_WG_CFLAGS) -MMD -MP -c $< -o $@
+ 
+ $(BUILD)/components/microlink/components/wireguard_lwip/%.o: components/microlink/components/wireguard_lwip/%.c
+ 	@mkdir -p $(dir $@)
+-	$(CC) $(PRIVATE_WG_CPPFLAGS) $(PRIVATE_WG_CFLAGS) -c $< -o $@
++	$(CC) $(PRIVATE_WG_CPPFLAGS) $(PRIVATE_WG_CFLAGS) -MMD -MP -c $< -o $@
+ 
+ clean:
+ 	rm -rf $(BUILD)
++
++-include $(shell find build/3ds -name "*.d" 2>/dev/null)
+diff --git a/components/microlink/components/wireguard_lwip/src/wireguard-platform-esp32.c b/components/microlink/components/wireguard_lwip/src/wireguard-platform-esp32.c
+index e6a9777d752a3424c30e61572d56da54b8970bed..ce3c87ca86969137e8ee919cc636f504f312f7e4 100644
+--- a/components/microlink/components/wireguard_lwip/src/wireguard-platform-esp32.c
++++ b/components/microlink/components/wireguard_lwip/src/wireguard-platform-esp32.c
+@@ -9,6 +9,7 @@
+ #include "lwip/sys.h"
+ #include <string.h>
+ #include <time.h>
++#include "ts3ds_internal.h"
+ 
+ /* ============================================================================
+  * Time Functions
+@@ -21,25 +22,10 @@ uint32_t wireguard_sys_now() {
+ 
+ void wireguard_tai64n_now(uint8_t *output) {
+     // TAI64N format: 8 bytes seconds + 4 bytes nanoseconds
+-    // For simplicity, use Unix epoch time
+-    uint64_t now_us = esp_timer_get_time();
+-#ifdef __3DS__
+-    /* WireGuard handshake timestamps must survive reboots. Horizon exposes a
+-     * user-configured wall clock through time(); using uptime here makes a
+-     * rebooted client look like a replay to peers that saw its previous boot. */
+-    uint64_t seconds = (uint64_t)time(NULL);
+-    uint32_t nanoseconds = (now_us % 1000000ULL) * 1000;
+-#else
+-    uint64_t seconds = now_us / 1000000ULL;
+-    uint32_t nanoseconds = (now_us % 1000000ULL) * 1000;
+-#endif
+-
+-    // Log raw uptime before TAI offset (only every ~5s to avoid spam)
+-    static uint64_t last_log_s = 0;
+-    if (seconds - last_log_s >= 5) {
+-        printf("[TAI64N] uptime=%llu s, nano=%lu\n", (unsigned long long)seconds, (unsigned long)nanoseconds);
+-        last_log_s = seconds;
+-    }
++    // It can't go back, not even after a reboot, or the peer takes it for a replay
++    uint64_t now_ms = ts3ds_wall_ms();
++    uint64_t seconds = now_ms / 1000;
++    uint32_t nanoseconds = (uint32_t)(now_ms % 1000) * 1000000;
+ 
+     // TAI64 starts at 1970-01-01 00:00:10 TAI (Unix epoch + 10 seconds)
+     // Add TAI offset: 2^62 + Unix time
+diff --git a/components/microlink/include/microlink_internal.h b/components/microlink/include/microlink_internal.h
+index c502fb76473b6ee92c6e3feea53e7e21d2d307b6..83844657d67db813f46d6d1ab65623b356e343a9 100644
+--- a/components/microlink/include/microlink_internal.h
++++ b/components/microlink/include/microlink_internal.h
+@@ -23,9 +23,9 @@
+ #include "freertos/queue.h"
+ #include "freertos/event_groups.h"
+ #include "freertos/semphr.h"
++#include <stdio.h>
++#include "psa/crypto.h"
+ #include "mbedtls/ssl.h"
+-#include "mbedtls/entropy.h"
+-#include "mbedtls/ctr_drbg.h"
+ #include "mbedtls/x509_crt.h"
+ #include "esp_heap_caps.h"
+ 
+@@ -63,7 +63,7 @@ extern "C" {
+ /* Queue depths */
+ #define ML_DERP_TX_QUEUE_DEPTH  16
+ #define ML_DISCO_RX_QUEUE_DEPTH 8
+-#define ML_WG_RX_QUEUE_DEPTH    8
++#define ML_WG_RX_QUEUE_DEPTH    32
+ #define ML_STUN_RX_QUEUE_DEPTH  4
+ #define ML_COORD_CMD_QUEUE_DEPTH 4
+ #define ML_PEER_UPDATE_QUEUE_DEPTH 400
+@@ -332,8 +332,6 @@ typedef struct {
+     int sockfd;                     /* Raw TCP socket */
+     mbedtls_ssl_context ssl;        /* TLS context (owned exclusively by DERP I/O task) */
+     mbedtls_ssl_config ssl_conf;
+-    mbedtls_entropy_context entropy;
+-    mbedtls_ctr_drbg_context ctr_drbg;
+     mbedtls_x509_crt ca_cert;
+     bool connected;
+     uint64_t last_recv_ms;          /* For keepalive watchdog */
+@@ -470,6 +468,10 @@ struct microlink_s {
+ 
+     /* Control plane host override (empty = use ML_CTRL_HOST default).
+      * Set from NVS at boot for Headscale/Ionscale/custom coordinators. */
++    const char *root_certificates;  /* PEM, for the DERP servers */
++    uint32_t target_ip;             /* The only peer the app talks to */
++    /* Only for an explicit answer, not if the connection was lost */
++    bool register_rejected;
+     char ctrl_host[64];
+ 
+     /* Debug flags (bitmask from NVS, checked at runtime for verbose logging) */
+@@ -689,23 +691,38 @@ static inline ssize_t ml_read_sock(int fd, void *buf, size_t len) {
+     return read(fd, buf, len);
+ }
+ 
++#else
++#ifdef __3DS__
++#include "ts3ds_net.h"
++#define ml_socket       ts3ds_net_socket
++#define ml_connect      ts3ds_net_connect
++#define ml_send         ts3ds_net_send
++#define ml_recv         ts3ds_net_recv
++#define ml_close_sock   ts3ds_net_close
++#define ml_setsockopt   ts3ds_net_setsockopt
++#define ml_fcntl        ts3ds_net_fcntl
++#define ml_getaddrinfo  ts3ds_net_getaddrinfo
++#define ml_freeaddrinfo ts3ds_net_freeaddrinfo
++#define ml_write_sock   ts3ds_net_write
++#define ml_read_sock    ts3ds_net_read
+ #else
+ /* Non-cellular builds: direct pass-through (zero overhead) */
+ #define ml_socket       socket
+ #define ml_connect      connect
+ #define ml_send         send
+ #define ml_recv         recv
+-#define ml_sendto       sendto
+-#define ml_recvfrom     recvfrom
+ #define ml_close_sock   close
+-#define ml_bind         bind
+ #define ml_setsockopt   setsockopt
+ #define ml_fcntl        fcntl
+-#define ml_select_fds   select
+ #define ml_getaddrinfo  getaddrinfo
+ #define ml_freeaddrinfo freeaddrinfo
+ #define ml_write_sock   write
+ #define ml_read_sock    read
++#endif
++#define ml_sendto       sendto
++#define ml_recvfrom     recvfrom
++#define ml_bind         bind
++#define ml_select_fds   select
+ #endif /* CONFIG_ML_ENABLE_CELLULAR */
+ 
+ /* PSRAM allocation helper */
+diff --git a/components/microlink/src/ml_coord.c b/components/microlink/src/ml_coord.c
+index 34090c63207e6e803bf38390b09cfb28532e3334..c23576c134357448cf7ba1e16c3042c56a712413 100644
+--- a/components/microlink/src/ml_coord.c
++++ b/components/microlink/src/ml_coord.c
+@@ -30,12 +30,49 @@
+ #include "cJSON.h"
+ #include "lwip/sockets.h"
+ #include "lwip/netdb.h"
++#ifdef __3DS__
++#include "ts3ds_internal.h"
++#endif
+ #include "mbedtls/base64.h"
+ #include <string.h>
+ #include <errno.h>
+ 
+ static const char *TAG = "ml_coord";
+ 
++/* The DERP region of the target peer is also the best home for this node: it is
++ * where both have to meet, so one connection is enough. */
++static void use_derp_region_of_target(microlink_t *ml, const cJSON *map) {
++    const cJSON *peer = NULL;
++    cJSON_ArrayForEach(peer, cJSON_GetObjectItem(map, "Peers")) {
++        const cJSON *address = cJSON_GetArrayItem(
++            cJSON_GetObjectItem(peer, "Addresses"), 0);
++        const cJSON *home = cJSON_GetObjectItem(peer, "HomeDERP");
++        const cJSON *legacy = cJSON_GetObjectItem(peer, "DERP");
++        unsigned a, b, c, d;
++        int region = cJSON_IsNumber(home) ? home->valueint : 0;
++        /* "127.3.3.40:REGION" */
++        if (region <= 0 && cJSON_IsString(legacy) &&
++            strrchr(legacy->valuestring, ':'))
++            region = atoi(strrchr(legacy->valuestring, ':') + 1);
++        if (!cJSON_IsString(address) || region <= 0 ||
++            sscanf(address->valuestring, "%u.%u.%u.%u", &a, &b, &c, &d) != 4 ||
++            ((a << 24) | (b << 16) | (c << 8) | d) != ml->target_ip)
++            continue;
++        ml->derp_home_region = (uint16_t)region;
++        ESP_LOGI(TAG, "Home DERP region: %d (from the target peer)", region);
++        return;
++    }
++}
++
++static void use_control_time(const cJSON *map) {
++#ifdef __3DS__
++    const cJSON *now = cJSON_GetObjectItem(map, "ControlTime");
++    if (cJSON_IsString(now)) ts3ds_set_control_time(now->valuestring);
++#else
++    (void)map;
++#endif
++}
++
+ static uint16_t coord_preferred_derp_region(const microlink_t *ml) {
+     if (ml && ml->derp_home_region) return ml->derp_home_region;
+     return ML_DERP_REGION;
+@@ -889,6 +926,7 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
+      * Scan each frame for H2 END_STREAM on stream 1 to break early
+      * instead of blocking 60s waiting for more data that won't come. */
+     bool got_register_end = false;
++    uint8_t answer_status = 0;
+     for (int frame_count = 0; frame_count < 10 && !got_register_end; frame_count++) {
+         uint8_t *frame_buf = ml_psram_malloc(4096);
+         if (!frame_buf) break;
+@@ -946,6 +984,7 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
+         /* Only process frames on stream 1 (our RegisterResponse).
+          * Stream 0 = connection-level (SETTINGS, WINDOW_UPDATE, PING) */
+         if (f_stream == 1) {
++            if (f_type == 0x01 && f_len > 0) answer_status = h2_resp[fpos];
+             if (f_type == 0x00 && f_len > 0) {  /* DATA frame */
+                 if (resp_total + f_len < 8192) {
+                     memcpy(resp_buf + resp_total, h2_resp + fpos, f_len);
+@@ -969,7 +1008,13 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
+     ESP_LOGI(TAG, "RegisterResponse: %d bytes total data", (int)resp_total);
+ 
+     if (resp_total == 0) {
+-        ESP_LOGW(TAG, "No DATA frame in RegisterResponse");
++        ESP_LOGW(TAG, "No DATA frame in RegisterResponse, status 0x%02x",
++                 answer_status);
++        /* Complete and empty is how it answers to an auth key that is not
++         * valid. The status is an index of the HPACK table: 200 is 0x88 and 500
++         * is 0x8e, which would not be the fault of this node. */
++        if (got_register_end && answer_status != 0x88 && answer_status != 0x8e)
++            ml->register_rejected = true;
+         free(resp_buf);
+         /* Not fatal - server may just return headers-only 200 */
+         return 0;
+@@ -1024,6 +1069,19 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
+     parse_start[parse_len] = saved;
+     free(resp_buf);
+ 
++    /* A node that is unknown, or was removed, gets a page to log in */
++    const cJSON *auth_url = cJSON_GetObjectItem(resp_json, "AuthURL");
++    const cJSON *reason = cJSON_GetObjectItem(resp_json, "Error");
++    bool has_auth_url = cJSON_IsString(auth_url) && auth_url->valuestring[0];
++    bool has_error = cJSON_IsString(reason) && reason->valuestring[0];
++    bool is_expired =
++        cJSON_IsTrue(cJSON_GetObjectItem(resp_json, "NodeKeyExpired"));
++    if (has_auth_url || has_error || is_expired) {
++        ESP_LOGW(TAG, "Register rejected: login=%d error=%d expired=%d",
++                 has_auth_url, has_error, is_expired);
++        ml->register_rejected = true;
++    }
++
+     /* Extract our VPN IP from Node.Addresses */
+     cJSON *node = cJSON_GetObjectItem(resp_json, "Node");
+     if (node) {
+@@ -1851,6 +1909,8 @@ static int do_fetch_peers(microlink_t *ml, ml_noise_state_t *noise) {
+         }
+     }
+ 
++    use_control_time(map_json);
++
+     /* Extract self-node info */
+     {
+         cJSON *node = cJSON_GetObjectItem(map_json, "Node");
+@@ -1941,6 +2001,7 @@ static int do_fetch_peers(microlink_t *ml, ml_noise_state_t *noise) {
+ 
+     /* Parse peers */
+     parse_peers_from_map_response(ml, map_json);
++    use_derp_region_of_target(ml, map_json);
+ 
+     /* Extract DERPMap if present — parse all regions and nodes */
+     cJSON *derp_map = cJSON_GetObjectItem(map_json, "DERPMap");
+diff --git a/components/microlink/src/ml_derp.c b/components/microlink/src/ml_derp.c
+index 12474cc54d4e2489c25a1e7cc642328bfb058490..e242d67c8d34536296979817bb739ae027d10a78 100644
+--- a/components/microlink/src/ml_derp.c
++++ b/components/microlink/src/ml_derp.c
+@@ -26,7 +26,6 @@
+ #include "lwip/sockets.h"
+ #include "lwip/netdb.h"
+ #include "mbedtls/net_sockets.h"
+-#include "mbedtls/error.h"
+ #include "nacl_box.h"
+ #include <string.h>
+ #include <errno.h>
+@@ -37,43 +36,6 @@ static const char *TAG = "ml_derp";
+ /* Timeout for DERP connection handshake operations */
+ #define DERP_CONNECT_TIMEOUT_MS  10000
+ 
+-/* DERP hosts use publicly trusted certificates. 3DS has no system trust
+- * store, so pin the public ISRG Root X1 trust anchor used by Tailscale's
+- * Let's Encrypt chain. Certificate and hostname verification remain fully
+- * enabled; this is a trust anchor, not a leaf-certificate pin. */
+-static const unsigned char DERP_ROOT_CA_PEM[] =
+-    "-----BEGIN CERTIFICATE-----\n"
+-    "MIIFazCCA1OgAwIBAgIRAIIQz7DSQONZRGPgu2OCiwAwDQYJKoZIhvcNAQELBQAw\n"
+-    "TzELMAkGA1UEBhMCVVMxKTAnBgNVBAoTIEludGVybmV0IFNlY3VyaXR5IFJlc2Vh\n"
+-    "cmNoIEdyb3VwMRUwEwYDVQQDEwxJU1JHIFJvb3QgWDEwHhcNMTUwNjA0MTEwNDM4\n"
+-    "WhcNMzUwNjA0MTEwNDM4WjBPMQswCQYDVQQGEwJVUzEpMCcGA1UEChMgSW50ZXJu\n"
+-    "ZXQgU2VjdXJpdHkgUmVzZWFyY2ggR3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBY\n"
+-    "MTCCAiIwDQYJKoZIhvcNAQEBBQADggIPADCCAgoCggIBAK3oJHP0FDfzm54rVygc\n"
+-    "h77ct984kIxuPOZXoHj3dcKi/vVqbvYATyjb3miGbESTtrFj/RQSa78f0uoxmyF+\n"
+-    "0TM8ukj13Xnfs7j/EvEhmkvBioZxaUpmZmyPfjxwv60pIgbz5MDmgK7iS4+3mX6U\n"
+-    "A5/TR5d8mUgjU+g4rk8Kb4Mu0UlXjIB0ttov0DiNewNwIRt18jA8+o+u3dpjq+sW\n"
+-    "T8KOEUt+zwvo/7V3LvSye0rgTBIlDHCNAymg4VMk7BPZ7hm/ELNKjD+Jo2FR3qyH\n"
+-    "B5T0Y3HsLuJvW5iB4YlcNHlsdu87kGJ55tukmi8mxdAQ4Q7e2RCOFvu396j3x+UC\n"
+-    "B5iPNgiV5+I3lg02dZ77DnKxHZu8A/lJBdiB3QW0KtZB6awBdpUKD9jf1b0SHzUv\n"
+-    "KBds0pjBqAlkd25HN7rOrFleaJ1/ctaJxQZBKT5ZPt0m9STJEadao0xAH0ahmbWn\n"
+-    "OlFuhjuefXKnEgV4We0+UXgVCwOPjdAvBbI+e0ocS3MFEvzG6uBQE3xDk3SzynTn\n"
+-    "jh8BCNAw1FtxNrQHusEwMFxIt4I7mKZ9YIqioymCzLq9gwQbooMDQaHWBfEbwrbw\n"
+-    "qHyGO0aoSCqI3Haadr8faqU9GY/rOPNk3sgrDQoo//fb4hVC1CLQJ13hef4Y53CI\n"
+-    "rU7m2Ys6xt0nUW7/vGT1M0NPAgMBAAGjQjBAMA4GA1UdDwEB/wQEAwIBBjAPBgNV\n"
+-    "HRMBAf8EBTADAQH/MB0GA1UdDgQWBBR5tFnme7bl5AFzgAiIyBpY9umbbjANBgkq\n"
+-    "hkiG9w0BAQsFAAOCAgEAVR9YqbyyqFDQDLHYGmkgJykIrGF1XIpu+ILlaS/V9lZL\n"
+-    "ubhzEFnTIZd+50xx+7LSYK05qAvqFyFWhfFQDlnrzuBZ6brJFe+GnY+EgPbk6ZGQ\n"
+-    "3BebYhtF8GaV0nxvwuo77x/Py9auJ/GpsMiu/X1+mvoiBOv/2X/qkSsisRcOj/KK\n"
+-    "NFtY2PwByVS5uCbMiogziUwthDyC3+6WVwW6LLv3xLfHTjuCvjHIInNzktHCgKQ5\n"
+-    "ORAzI4JMPJ+GslWYHb4phowim57iaztXOoJwTdwJx4nLCgdNbOhdjsnvzqvHu7Ur\n"
+-    "TkXWStAmzOVyyghqpZXjFaH3pO3JLF+l+/+sKAIuvtd7u+Nxe5AW0wdeRlN8NwdC\n"
+-    "jNPElpzVmbUq4JUagEiuTDkHzsxHpFKVK7q4+63SM1N95R1NbdWhscdCb+ZAJzVc\n"
+-    "oyi3B43njTOQ5yOf+1CceWxG1bQVs5ZufpsMljq4Ui0/1lvh+wjChP4kqKOJ2qxq\n"
+-    "4RgqsahDYVvTH9w7jXbyLeiNdd8XM2w9U/t7y0Ff/9yi0GE44Za4rF2LN9d11TPA\n"
+-    "mRGunUHBcnWEvgJBQl9nJEiU0Zsnvgc/ubhPgXRR4Xq37Z0j4r7g1SgEEzwxA57d\n"
+-    "emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=\n"
+-    "-----END CERTIFICATE-----\n";
+-
+ /* ============================================================================
+  * Custom BIO callbacks for non-blocking TLS I/O
+  *
+@@ -810,8 +772,6 @@ static void derp_connection_cleanup_slot(ml_derp_conn_t *conn,
+     conn->connected = false;
+     mbedtls_ssl_free(&conn->ssl);
+     mbedtls_ssl_config_free(&conn->ssl_conf);
+-    mbedtls_ctr_drbg_free(&conn->ctr_drbg);
+-    mbedtls_entropy_free(&conn->entropy);
+     mbedtls_x509_crt_free(&conn->ca_cert);
+     if (conn->sockfd >= 0) {
+         ml_close_sock(conn->sockfd);
+@@ -917,20 +877,18 @@ static esp_err_t derp_connect_slot(microlink_t *ml, ml_derp_conn_t *conn,
+     /* TLS setup */
+     mbedtls_ssl_init(&conn->ssl);
+     mbedtls_ssl_config_init(&conn->ssl_conf);
+-    mbedtls_entropy_init(&conn->entropy);
+-    mbedtls_ctr_drbg_init(&conn->ctr_drbg);
+     mbedtls_x509_crt_init(&conn->ca_cert);
+     conn->sockfd = sock;
+ 
+-    int ret = mbedtls_ctr_drbg_seed(&conn->ctr_drbg, mbedtls_entropy_func,
+-                                    &conn->entropy, NULL, 0);
++    int ret = psa_crypto_init() == PSA_SUCCESS ? 0 : -1;
+     if (ret != 0) {
+         ESP_LOGE(TAG, "TLS random seed failed: -0x%04x", -ret);
+         goto fail_tls;
+     }
+ 
+-    ret = mbedtls_x509_crt_parse(&conn->ca_cert, DERP_ROOT_CA_PEM,
+-                                 sizeof(DERP_ROOT_CA_PEM));
++    ret = mbedtls_x509_crt_parse(&conn->ca_cert,
++                                 (const unsigned char *)ml->root_certificates,
++                                 strlen(ml->root_certificates) + 1);
+     if (ret != 0) {
+         ESP_LOGE(TAG, "DERP root CA parse failed: -0x%04x", -ret);
+         goto fail_tls;
+@@ -946,7 +904,6 @@ static esp_err_t derp_connect_slot(microlink_t *ml, ml_derp_conn_t *conn,
+     }
+     mbedtls_ssl_conf_ca_chain(&conn->ssl_conf, &conn->ca_cert, NULL);
+     mbedtls_ssl_conf_authmode(&conn->ssl_conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+-    mbedtls_ssl_conf_rng(&conn->ssl_conf, mbedtls_ctr_drbg_random, &conn->ctr_drbg);
+     mbedtls_ssl_conf_read_timeout(&conn->ssl_conf, DERP_CONNECT_TIMEOUT_MS);
+ 
+     ret = mbedtls_ssl_setup(&conn->ssl, &conn->ssl_conf);
+@@ -971,9 +928,8 @@ static esp_err_t derp_connect_slot(microlink_t *ml, ml_derp_conn_t *conn,
+         if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
+             continue;
+         }
+-        char err_buf[128];
+-        mbedtls_strerror(ret, err_buf, sizeof(err_buf));
+-        ESP_LOGE(TAG, "TLS handshake failed: %s", err_buf);
++        ESP_LOGE(TAG, "TLS handshake failed: -0x%04x, certificate 0x%lx", -ret,
++                 (unsigned long)mbedtls_ssl_get_verify_result(&conn->ssl));
+         goto fail_tls;
+     }
+ 
+diff --git a/components/microlink/src/ml_noise.c b/components/microlink/src/ml_noise.c
+index 85523cd5541972bc0b5d68f3be9e8393bc305c8e..234d13cdf6de1e1661aab4754e8fd564416ecff7 100644
+--- a/components/microlink/src/ml_noise.c
++++ b/components/microlink/src/ml_noise.c
+@@ -17,8 +17,7 @@
+ #include "microlink_internal.h"
+ #include "esp_log.h"
+ #include "esp_random.h"
+-#include "mbedtls/chacha20.h"
+-#include "mbedtls/chachapoly.h"
++#include "chacha20poly1305.h"
+ #include <string.h>
+ 
+ static const char *TAG = "ml_noise";
+@@ -149,68 +148,24 @@ static void noise_mix_key(uint8_t ck[32], uint8_t k[32], const uint8_t *dh_outpu
+  * ChaCha20-Poly1305 AEAD (Noise uses 64-bit nonce, padded to 96-bit)
+  * ========================================================================== */
+ 
+-static int chacha20poly1305_encrypt(const uint8_t *key, uint64_t nonce,
++static int tailscale_encrypt(const uint8_t *key, uint64_t nonce,
+                                       const uint8_t *ad, size_t ad_len,
+                                       const uint8_t *plaintext, size_t pt_len,
+                                       uint8_t *ciphertext) {
+-    /* Tailscale nonce: 4 bytes zeros + 8 bytes BIG-endian counter
+-     * Matches Go: binary.BigEndian.PutUint64(n[4:], counter)
+-     * V1 uses __builtin_bswap64 for the same effect */
+-    uint8_t nonce_bytes[12];
+-    memset(nonce_bytes, 0, 4);
+-    nonce_bytes[4]  = (nonce >> 56) & 0xFF;
+-    nonce_bytes[5]  = (nonce >> 48) & 0xFF;
+-    nonce_bytes[6]  = (nonce >> 40) & 0xFF;
+-    nonce_bytes[7]  = (nonce >> 32) & 0xFF;
+-    nonce_bytes[8]  = (nonce >> 24) & 0xFF;
+-    nonce_bytes[9]  = (nonce >> 16) & 0xFF;
+-    nonce_bytes[10] = (nonce >> 8) & 0xFF;
+-    nonce_bytes[11] = nonce & 0xFF;
+-
+-    mbedtls_chachapoly_context ctx;
+-    mbedtls_chachapoly_init(&ctx);
+-    mbedtls_chachapoly_setkey(&ctx, key);
+-
+-    /* ciphertext layout: encrypted_data(pt_len) + tag(16) */
+-    int ret = mbedtls_chachapoly_encrypt_and_tag(&ctx,
+-                pt_len, nonce_bytes, ad, ad_len,
+-                plaintext, ciphertext, ciphertext + pt_len);
+-
+-    mbedtls_chachapoly_free(&ctx);
+-    return ret;
++    /* The function writes the counter in little endian */
++    chacha20poly1305_encrypt(ciphertext, plaintext, pt_len, ad, ad_len,
++                             __builtin_bswap64(nonce), key);
++    return 0;
+ }
+ 
+-static int chacha20poly1305_decrypt(const uint8_t *key, uint64_t nonce,
++static int tailscale_decrypt(const uint8_t *key, uint64_t nonce,
+                                       const uint8_t *ad, size_t ad_len,
+                                       const uint8_t *ciphertext, size_t ct_len,
+                                       uint8_t *plaintext) {
+     if (ct_len < 16) return -1;
+ 
+-    /* Tailscale nonce: 4 bytes zeros + 8 bytes BIG-endian counter */
+-    uint8_t nonce_bytes[12];
+-    memset(nonce_bytes, 0, 4);
+-    nonce_bytes[4]  = (nonce >> 56) & 0xFF;
+-    nonce_bytes[5]  = (nonce >> 48) & 0xFF;
+-    nonce_bytes[6]  = (nonce >> 40) & 0xFF;
+-    nonce_bytes[7]  = (nonce >> 32) & 0xFF;
+-    nonce_bytes[8]  = (nonce >> 24) & 0xFF;
+-    nonce_bytes[9]  = (nonce >> 16) & 0xFF;
+-    nonce_bytes[10] = (nonce >> 8) & 0xFF;
+-    nonce_bytes[11] = nonce & 0xFF;
+-
+-    size_t payload_len = ct_len - 16;
+-    const uint8_t *tag = ciphertext + payload_len;
+-
+-    mbedtls_chachapoly_context ctx;
+-    mbedtls_chachapoly_init(&ctx);
+-    mbedtls_chachapoly_setkey(&ctx, key);
+-
+-    int ret = mbedtls_chachapoly_auth_decrypt(&ctx,
+-                payload_len, nonce_bytes, ad, ad_len,
+-                tag, ciphertext, plaintext);
+-
+-    mbedtls_chachapoly_free(&ctx);
+-    return ret;
++    return chacha20poly1305_decrypt(plaintext, ciphertext, ct_len, ad, ad_len,
++                                    __builtin_bswap64(nonce), key) ? 0 : -1;
+ }
+ 
+ /* ============================================================================
+@@ -292,7 +247,7 @@ esp_err_t ml_noise_write_msg1(ml_noise_state_t *state, uint8_t *out, size_t *out
+     memset(dh_output, 0, 32);
+ 
+     /* s: Encrypt and send static public key (32 + 16 MAC = 48 bytes) */
+-    chacha20poly1305_encrypt(k, 0, state->h, 32,
++    tailscale_encrypt(k, 0, state->h, 32,
+                               state->local_static_public, 32,
+                               out + pos);
+     noise_mix_hash(state->h, out + pos, 48);
+@@ -304,7 +259,7 @@ esp_err_t ml_noise_write_msg1(ml_noise_state_t *state, uint8_t *out, size_t *out
+     memset(dh_output, 0, 32);
+ 
+     /* Empty payload encrypted (just the 16-byte auth tag) */
+-    chacha20poly1305_encrypt(k, 0, state->h, 32,
++    tailscale_encrypt(k, 0, state->h, 32,
+                               NULL, 0, out + pos);
+     noise_mix_hash(state->h, out + pos, 16);
+     pos += 16;
+@@ -351,7 +306,7 @@ esp_err_t ml_noise_read_msg2(ml_noise_state_t *state, const uint8_t *msg, size_t
+ 
+     /* Decrypt payload (should be empty for IK — just 16-byte auth tag) */
+     size_t ciphertext_len = len - offset;
+-    if (chacha20poly1305_decrypt(k, 0, state->h, 32,
++    if (tailscale_decrypt(k, 0, state->h, 32,
+                                   msg + offset, ciphertext_len,
+                                   NULL) != 0) {
+         ESP_LOGE(TAG, "Noise msg2 auth tag verification failed");
+@@ -379,7 +334,7 @@ esp_err_t ml_noise_encrypt(const uint8_t *key, uint64_t nonce,
+                             const uint8_t *ad, size_t ad_len,
+                             const uint8_t *plaintext, size_t pt_len,
+                             uint8_t *ciphertext) {
+-    if (chacha20poly1305_encrypt(key, nonce, ad, ad_len,
++    if (tailscale_encrypt(key, nonce, ad, ad_len,
+                                   plaintext, pt_len, ciphertext) != 0) {
+         ESP_LOGE(TAG, "Noise encrypt failed");
+         return ESP_FAIL;
+@@ -391,7 +346,7 @@ esp_err_t ml_noise_decrypt(const uint8_t *key, uint64_t nonce,
+                             const uint8_t *ad, size_t ad_len,
+                             const uint8_t *ciphertext, size_t ct_len,
+                             uint8_t *plaintext) {
+-    if (chacha20poly1305_decrypt(key, nonce, ad, ad_len,
++    if (tailscale_decrypt(key, nonce, ad, ad_len,
+                                   ciphertext, ct_len, plaintext) != 0) {
+         ESP_LOGE(TAG, "Noise decrypt failed (nonce=%llu)", (unsigned long long)nonce);
+         return ESP_ERR_INVALID_MAC;
+diff --git a/include/ts3ds.h b/include/ts3ds.h
+index 8dc34df84802adb574c2466c87245a3c8776722f..29f33413a24b92e0a378291b4ff7d5c6d065a422 100644
+--- a/include/ts3ds.h
++++ b/include/ts3ds.h
+@@ -81,6 +81,12 @@ typedef struct ts3ds_config {
+     int enable_direct_udp;
+     ts3ds_path_policy path_policy;
+ 
++    /* Added by gitaway. PEM certificates to verify the DERP servers; they have
++     * to stay in memory. */
++    const char *root_certificates;
++    /* Added by gitaway. IPv4 of the only peer the app connects to. */
++    const char *target;
++
+     ts3ds_log_fn log; /* NULL disables diagnostic logging */
+     void *log_userdata;
+ } ts3ds_config;
+@@ -101,6 +107,9 @@ uint32_t ts3ds_get_ipv4(const ts3ds *ts);
+ /* Read immediately after failure; a later operation may replace it. */
+ const char *ts3ds_last_error(const ts3ds *ts);
+ 
++/* Changed by gitaway: the result is TS3DS_ERR_CLOSED if the peer refused the
++ * connection, TS3DS_ERR_TIMEOUT if it did not answer, and TS3DS_ERR_UNSUPPORTED
++ * if it is not in the network map. */
+ int ts3ds_dial_tcp(ts3ds *ts, const char *host, uint16_t port,
+                    ts3ds_conn **out);
+ /* Return a positive byte count, TS3DS_ERR_AGAIN when the operation would
+@@ -110,6 +119,15 @@ ssize_t ts3ds_conn_write(ts3ds_conn *conn, const void *buffer, size_t length);
+ int ts3ds_conn_is_open(const ts3ds_conn *conn);
+ void ts3ds_conn_close(ts3ds_conn *conn);
+ 
++/* Added by gitaway. While it is not zero, every wait of the library ends at
++ * once with an error, also in other threads. Set it to zero before starting. */
++void ts3ds_cancel(int cancelled);
++
++/* Added by gitaway, and defined by the app: finds the IPv4 address of a host,
++ * with the first number in the highest byte. Returns 0 if it was found. It has
++ * to end soon after ts3ds_cancel(). */
++int ts3ds_app_resolve(const char *host, uint32_t *ipv4);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/ports/3ds/lwip/include/lwipopts.h b/ports/3ds/lwip/include/lwipopts.h
+index e232c2b52485043b9af33c20e960e1ae2b0e5673..a19a37c0470e39247723f4ddfe9df41b14a30082 100644
+--- a/ports/3ds/lwip/include/lwipopts.h
++++ b/ports/3ds/lwip/include/lwipopts.h
+@@ -5,6 +5,14 @@
+  * Horizon SOC service; this lwIP instance only processes decrypted tailnet IP
+  * packets and therefore exports no POSIX socket names. */
+ #define NO_SYS                          1
++/* Random local ports. With always the same one, the peer resets a connection
++ * when it still remembers the one from before the app was closed. */
++#include <stdint.h>
++uint32_t esp_random(void);
++#define LWIP_RAND()                     esp_random()
++#define LWIP_HOOK_TCP_ISN(local_ip, local_port, remote_ip, remote_port) \
++    ((void)(local_ip), (void)(local_port), (void)(remote_ip), \
++     (void)(remote_port), (void)pcb, esp_random())
+ #define SYS_LIGHTWEIGHT_PROT            0
+ #define LWIP_TIMERS                     1
+ #define LWIP_TIMERS_CUSTOM              0
+@@ -38,7 +46,8 @@
+ #define PBUF_POOL_BUFSIZE               1536
+ 
+ #define TCP_MSS                         1280
+-#define TCP_WND                         (8 * TCP_MSS)
++/* More than the original 8, or big responses are slow through a relay */
++#define TCP_WND                         (24 * TCP_MSS)
+ #define TCP_SND_BUF                     (8 * TCP_MSS)
+ #define TCP_SND_QUEUELEN                32
+ #define TCP_QUEUE_OOSEQ                 1
+diff --git a/ports/3ds/ts3ds_esp_compat.c b/ports/3ds/ts3ds_esp_compat.c
+index 0eb50443f4456eb0163e3a275a211faa1d143cdf..5c27bd6c67b874b781a394eefba1b4ca9571ddca 100644
+--- a/ports/3ds/ts3ds_esp_compat.c
++++ b/ports/3ds/ts3ds_esp_compat.c
+@@ -61,13 +61,13 @@ const char *ts3ds_compat_last_task_error(void) {
+ 
+ uint32_t esp_random(void) {
+     uint32_t value = 0;
+-    if (ts3ds_platform_random(&value, sizeof(value)) != TS3DS_OK) return 0;
++    esp_fill_random(&value, sizeof(value));
+     return value;
+ }
+ 
+ void esp_fill_random(void *buffer, size_t length) {
+-    if (ts3ds_platform_random(buffer, length) != TS3DS_OK && buffer)
+-        memset(buffer, 0, length);
++    /* Zeros instead would become a private key that anyone knows */
++    if (ts3ds_platform_random(buffer, length) != TS3DS_OK) abort();
+ }
+ 
+ int64_t esp_timer_get_time(void) {
+@@ -177,9 +177,17 @@ EventBits_t xEventGroupWaitBits(EventGroupHandle_t event_group,
+     for (;;) {
+         bool ready = wait_for_all ? (group->bits & bits) == bits
+                                   : (group->bits & bits) != 0;
++        TickType_t step = timeout;
+         if (ready) break;
+-        if (ts3ds_cond_wait(&group->changed, &group->mutex, timeout) != TS3DS_OK)
++#ifdef __3DS__
++        /* In short steps, to notice ts3ds_cancel() */
++        if (ts3ds_is_cancelled()) break;
++        if (step > 20) step = 20;
++#endif
++        if (ts3ds_cond_wait(&group->changed, &group->mutex, step) != TS3DS_OK &&
++            step == timeout)
+             break;
++        if (timeout != portMAX_DELAY) timeout -= step;
+     }
+     result = group->bits;
+     if (clear_on_exit) group->bits &= ~bits;
+@@ -210,7 +218,7 @@ BaseType_t xTaskCreatePinnedToCore(TaskFunction_t function, const char *name,
+     /* FreeRTOS priorities and core IDs are not Horizon thread parameters.
+      * priority=5/core=0 can be rejected by svcCreateThread. Use libctru's
+      * standard application priority on the process default core. */
+-    effective_priority = 0x30;
++    effective_priority = 0x32; /* Below the threads of the app */
+     effective_core = -2;
+ #endif
+     if (!task) {
+diff --git a/src/ts3ds.c b/src/ts3ds.c
+index b2abd11948f6fd64b82dc05961d1a7b398e0ad26..1852306519c25bf9e7a4a2c75da3fc9f6b36bc58 100644
+--- a/src/ts3ds.c
++++ b/src/ts3ds.c
+@@ -140,7 +140,8 @@ ts3ds *ts3ds_new(const ts3ds_config *config) {
+         config = &defaults;
+     }
+     if (!valid_hostname(config->hostname) || !config->state_path ||
+-        !config->control_url || config->max_peers == 0 ||
++        !config->control_url || !config->root_certificates ||
++        config->max_peers == 0 ||
+         config->max_peers > 64 ||
+         config->path_policy > TS3DS_PATH_DERP ||
+         (config->path_policy == TS3DS_PATH_DIRECT &&
+@@ -168,6 +169,12 @@ ts3ds *ts3ds_new(const ts3ds_config *config) {
+     ts->enable_derp = config->enable_derp != 0;
+     ts->enable_direct_udp = config->enable_direct_udp != 0;
+     ts->path_policy = config->path_policy;
++    ts->root_certificates = config->root_certificates;
++    if (config->target) {
++        unsigned a, b, c, d;
++        if (sscanf(config->target, "%u.%u.%u.%u", &a, &b, &c, &d) == 4)
++            ts->target_ip = (a << 24) | (b << 16) | (c << 8) | d;
++    }
+     ts->log = config->log;
+     ts->log_userdata = config->log_userdata;
+     ts->status = TS3DS_STATUS_IDLE;
+diff --git a/src/ts3ds_backend_microlink.c b/src/ts3ds_backend_microlink.c
+index 2e294060c677502ad8746f2bf7b3e83567799009..f52e81117ff6f48a3efd3944a4bc8898fb3e8d41 100644
+--- a/src/ts3ds_backend_microlink.c
++++ b/src/ts3ds_backend_microlink.c
+@@ -61,6 +61,12 @@ static bool path_uses_outer_udp(const ts3ds *ts) {
+     return path_allows_direct(ts) || path_allows_peer_relay(ts);
+ }
+ 
++/* "now" may be older than "then", because the handlers record times during the
++ * poll. Without this, the subtraction wraps around and the timers always fire. */
++static inline uint64_t elapsed_ms(uint64_t now, uint64_t then) {
++    return now > then ? now - then : 0;
++}
++
+ typedef struct ts3ds_microlink_state {
+     ts3ds *owner;
+     microlink_t *ml;
+@@ -213,6 +219,12 @@ static void process_peer_updates(ts3ds_microlink_state *state) {
+     ml_peer_update_t *update = NULL;
+     if (!state || !state->ml || !state->ml->peer_update_queue) return;
+     while (xQueueReceive(state->ml->peer_update_queue, &update, 0) == pdTRUE) {
++        /* The other peers would only get handshakes that they don't need */
++        if (state->ml->target_ip && update && update->vpn_ip &&
++            update->vpn_ip != state->ml->target_ip) {
++            free(update);
++            continue;
++        }
+         int slot = -1;
+         for (int i = 0; i < TS3DS_PEER_DIRECTORY_MAX; ++i) {
+             if (state->peers[i].active &&
+@@ -287,6 +299,12 @@ static int send_wireguard_over_derp(const uint8_t public_key[32],
+         }
+     }
+     if (!region) region = ml->derp_home_region;
++    /* A handshake waiting in the queue would be sent together with the next
++     * one, which makes its answer invalid. When the route is ready, the dial
++     * or the timer starts a new one. */
++    if (length > 0 && data[0] == 1 &&
++        !(xEventGroupGetBits(ml->events) & ML_EVT_DERP_CONNECTED))
++        return 0;
+     return ml_derp_queue_send_region(ml, region, public_key, data, length) ==
+                    ESP_OK
+                ? 0 : -1;
+@@ -510,7 +528,7 @@ static void send_disco_ping(ts3ds_microlink_state *state, int peer,
+     uint64_t now = ts3ds_platform_monotonic_ms();
+     if (!state || peer < 0 || peer >= TS3DS_PEER_DIRECTORY_MAX ||
+         !state->peers[peer].active) return;
+-    if (!force && now - state->peers[peer].last_disco_ping_ms <
++    if (!force && elapsed_ms(now, state->peers[peer].last_disco_ping_ms) <
+                       ML_DISCO_PING_INTERVAL_MS) return;
+     plaintext[0] = 1;
+     plaintext[1] = 0;
+@@ -1138,6 +1156,8 @@ static void start_stun_cycle(ts3ds_microlink_state *state) {
+     state->stun_attempts = 0;
+     state->stun_phase = state->ml->stun_primary_ip ? 1 :
+                         (state->ml->stun_fallback_ip ? 2 : 0);
++    /* Also after an error, or without network it would try again at once */
++    state->stun_last_refresh_ms = ts3ds_platform_monotonic_ms();
+     if (state->stun_phase && send_stun_phase(state) != 0)
+         state->stun_phase = 0;
+ }
+@@ -1203,7 +1223,7 @@ static int receive_outer_packet(const uint8_t *data, size_t length,
+ 
+ static void drive_stun(ts3ds_microlink_state *state, uint64_t now) {
+     if (!state || !state->ml) return;
+-    if (state->stun_phase && now - state->stun_last_send_ms >= 2000) {
++    if (state->stun_phase && elapsed_ms(now, state->stun_last_send_ms) >= 2000) {
+         if (state->stun_attempts < ML_STUN_MAX_RETRIES) {
+             if (send_stun_phase(state) != 0) state->stun_phase = 0;
+         } else if (state->stun_phase == 1 &&
+@@ -1218,7 +1238,7 @@ static void drive_stun(ts3ds_microlink_state *state, uint64_t now) {
+         }
+     }
+     if (!state->stun_phase &&
+-        now - state->stun_last_refresh_ms >= ML_STUN_RESTUN_INTERVAL_MS)
++        elapsed_ms(now, state->stun_last_refresh_ms) >= ML_STUN_RESTUN_INTERVAL_MS)
+         start_stun_cycle(state);
+ }
+ 
+@@ -1228,7 +1248,7 @@ static void drive_disco(ts3ds_microlink_state *state, uint64_t now) {
+         if (!state->peers[peer].active ||
+             !state->peers[peer].configured) continue;
+         if (state->peers[peer].disco_pending &&
+-            now - state->peers[peer].disco_sent_ms >
++            elapsed_ms(now, state->peers[peer].disco_sent_ms) >
+                 ML_DISCO_PING_TIMEOUT_MS)
+             state->peers[peer].disco_pending = false;
+         send_disco_ping(state, peer, false);
+@@ -1319,7 +1339,7 @@ static void drive_peer_relay_background(ts3ds_microlink_state *state,
+         /* tailscale v1.94.1 retries allocation once after three seconds. */
+         if (state->relay.allocation_pending &&
+             state->relay.allocation_retries == 0 &&
+-            now - state->relay.last_action_ms >= 3000) {
++            elapsed_ms(now, state->relay.last_action_ms) >= 3000) {
+             if (resend_peer_relay_allocation(state) == 0) {
+                 state->relay.allocation_retries = 1;
+                 state->relay.last_action_ms = now;
+@@ -1341,11 +1361,11 @@ static void drive_peer_relay_background(ts3ds_microlink_state *state,
+         return;
+     }
+     if (!state->relay.challenge_received &&
+-        now - state->relay.last_action_ms >= 1000) {
++        elapsed_ms(now, state->relay.last_action_ms) >= 1000) {
+         (void)send_peer_relay_bind(state, 4, NULL);
+         state->relay.last_action_ms = now;
+     } else if (state->relay.answer_sent &&
+-               now - state->relay.last_action_ms >= 500) {
++               elapsed_ms(now, state->relay.last_action_ms) >= 500) {
+         (void)send_peer_relay_ping(state);
+         state->relay.last_action_ms = now;
+     }
+@@ -1518,6 +1538,10 @@ static int microlink_up(ts3ds *ts) {
+     ml->config.enable_disco = path_uses_outer_udp(ts);
+     ml->config.max_peers = (uint8_t)ts->max_peers;
+     ml->t_ctrl_watchdog_ms = 120000;
++    ml->root_certificates = ts->root_certificates;
++    ml->target_ip = ts->target_ip;
++    /* The first request already tells the control server where this node is */
++    ml->derp_home_region = (uint16_t)(ts->identity.flags >> 16);
+     memcpy(ml->machine_private_key, ts->identity.machine_private, 32);
+     memcpy(ml->machine_public_key, ts->identity.machine_public, 32);
+     memcpy(ml->wg_private_key, ts->identity.wireguard_private, 32);
+@@ -1552,19 +1576,27 @@ static int microlink_up(ts3ds *ts) {
+     ts3ds_compat_set_logger(ts->log, ts->log_userdata);
+     if (ml_coord_connect_once(ml, &state->noise, true) != ESP_OK ||
+         ml->vpn_ip == 0) {
++        bool rejected = ml->register_rejected;
+         destroy_state(state);
++        if (rejected) {
++            ts3ds_set_error(ts, "Tailscale did not accept this node");
++            return TS3DS_ERR_AUTH_REQUIRED;
++        }
+         ts3ds_set_error(ts, "Tailscale control-plane registration failed");
+         return TS3DS_ERR_NETWORK;
+     }
+ 
+     {
+         char state_detail[160] = {0};
++        uint32_t home_flags = (uint32_t)ml->derp_home_region << 16;
+         bool state_changed = !ts->identity_persisted ||
++                             (ts->identity.flags & 0xffff0000u) != home_flags ||
+                              ts->identity.ipv4 != ml->vpn_ip ||
+                              !(ts->identity.flags &
+                                TS3DS_IDENTITY_REGISTERED);
+         ts->identity.ipv4 = ml->vpn_ip;
+-        ts->identity.flags |= TS3DS_IDENTITY_REGISTERED;
++        ts->identity.flags = (ts->identity.flags & 0xffffu) | home_flags |
++                             TS3DS_IDENTITY_REGISTERED;
+         if (state_changed &&
+             ts3ds_state_save(ts->state_path, &ts->identity, state_detail,
+                              sizeof(state_detail)) != TS3DS_OK) {
+@@ -1582,6 +1614,9 @@ static int microlink_up(ts3ds *ts) {
+                             : "persistent node identity unchanged; skipped rewrite");
+     }
+     state->last_ping_ms = ts3ds_platform_monotonic_ms();
++    /* If the home region changed while joining, the peers would still answer
++     * through the old one */
++    state->endpoint_update_pending = true;
+     ts->backend_state = state;
+     process_peer_updates(state);
+ #ifdef __3DS__
+@@ -1654,7 +1689,7 @@ static int microlink_poll(ts3ds *ts) {
+     } else if (state->ml->coord_sock < 0 ||
+         state->ml->state != ML_STATE_CONNECTED) {
+         coord_failed = true;
+-    } else if (now - state->last_ping_ms >= 5000) {
++    } else if (elapsed_ms(now, state->last_ping_ms) >= 5000) {
+         if (ml_coord_send_keepalive(state->ml, &state->noise, now) != ESP_OK)
+             coord_failed = true;
+         state->last_ping_ms = now;
+@@ -1840,7 +1875,7 @@ static bool try_peer_relay(ts3ds *ts, ts3ds_microlink_state *state,
+ 
+     wait_deadline = ts3ds_platform_monotonic_ms() + 10000;
+     if (wait_deadline > deadline) wait_deadline = deadline;
+-    while (!state->relay.allocated &&
++    while (!state->relay.allocated && !ts3ds_is_cancelled() &&
+            ts3ds_platform_monotonic_ms() < wait_deadline) {
+         uint64_t now = ts3ds_platform_monotonic_ms();
+         ts3ds_wireguard_poll(state->wireguard);
+@@ -1891,7 +1926,7 @@ static bool try_peer_relay(ts3ds *ts, ts3ds_microlink_state *state,
+ 
+     wait_deadline = ts3ds_platform_monotonic_ms() + 6000;
+     if (wait_deadline > deadline) wait_deadline = deadline;
+-    while (!state->relay.ready &&
++    while (!state->relay.ready && !ts3ds_is_cancelled() &&
+            ts3ds_platform_monotonic_ms() < wait_deadline) {
+         uint64_t now = ts3ds_platform_monotonic_ms();
+         ts3ds_wireguard_poll(state->wireguard);
+@@ -2011,7 +2046,7 @@ static int microlink_dial(ts3ds *ts, const char *host, uint16_t port,
+         ts3ds_set_last_error(ts,
+                              "target %s is not present in the %u-peer "
+                              "network map", ip_text, active_peers);
+-        return TS3DS_ERR_NETWORK;
++        return TS3DS_ERR_UNSUPPORTED;
+     }
+ 
+     if (!state->peers[peer_slot].configured) {
+diff --git a/src/ts3ds_internal.h b/src/ts3ds_internal.h
+index 60895a4325c4d36d78550d96548f54c26189e052..73956008bfc8b6ba7f041b5046210bbaa3579ce2 100644
+--- a/src/ts3ds_internal.h
++++ b/src/ts3ds_internal.h
+@@ -33,6 +33,8 @@ struct ts3ds {
+     bool enable_derp;
+     bool enable_direct_udp;
+     ts3ds_path_policy path_policy;
++    const char *root_certificates;
++    uint32_t target_ip;
+     ts3ds_log_fn log;
+     void *log_userdata;
+ 
+@@ -75,6 +77,18 @@ void ts3ds_secure_zero(void *data, size_t length);
+ int ts3ds_platform_random(void *buffer, size_t length);
+ uint64_t ts3ds_platform_monotonic_ms(void);
+ 
++#ifdef __3DS__
++bool ts3ds_is_cancelled(void);
++
++/* The time of the control server, which is authenticated, or the one of the
++ * console until it is known. The clock of the console is local time and the
++ * user can change it, but WireGuard rejects a time that goes back. */
++void ts3ds_set_control_time(const char *rfc3339);
++uint64_t ts3ds_wall_ms(void);
++time_t ts3ds_time(time_t *result);
++
++#endif
++
+ int ts3ds_state_load(const char *path, ts3ds_identity *identity);
+ int ts3ds_state_save(const char *path, const ts3ds_identity *identity,
+                      char *detail, size_t detail_size);
+diff --git a/src/ts3ds_lwip_tcp.c b/src/ts3ds_lwip_tcp.c
+index 397a93390a45dd21273836882938089c134e67ab..c6ca5fd5f05884abc5bc2e314e8a3ddc5c5c9cbd 100644
+--- a/src/ts3ds_lwip_tcp.c
++++ b/src/ts3ds_lwip_tcp.c
+@@ -13,7 +13,7 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
+-#define TS3DS_TCP_RX_CAPACITY (16u * 1024u)
++#define TS3DS_TCP_RX_CAPACITY (64u * 1024u)
+ 
+ typedef struct ts3ds_lwip_connection {
+     struct tcp_pcb *pcb;
+@@ -154,14 +154,18 @@ int ts3ds_lwip_tcp_dial(void *network_interface, uint32_t local_ip,
+     deadline = ts3ds_platform_monotonic_ms() +
+                (timeout_ms ? timeout_ms : 15000);
+     while (!connection->connected && !connection->closed &&
++           !ts3ds_is_cancelled() &&
+            ts3ds_platform_monotonic_ms() < deadline) {
+         if (pump) pump(pump_context);
+         ts3ds_lwip_tcp_poll();
+         svcSleepThread(1000000);
+     }
+     if (!connection->connected) {
+-        int result = connection->closed ? TS3DS_ERR_NETWORK
+-                                        : TS3DS_ERR_TIMEOUT;
++        /* lwIP gives up on its own with ERR_ABRT when nobody answers */
++        int result = !connection->closed || connection->error == ERR_ABRT
++                         ? TS3DS_ERR_TIMEOUT
++                         : connection->error == ERR_RST ? TS3DS_ERR_CLOSED
++                                                        : TS3DS_ERR_NETWORK;
+         if (detail && detail_size)
+             snprintf(detail, detail_size,
+                      "TCP %s after %u ms lwip_error=%d closed=%d",
+diff --git a/src/ts3ds_net.c b/src/ts3ds_net.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..5fd7ee7b0309256da8a240673f355686c0d881e2
+--- /dev/null
++++ b/src/ts3ds_net.c
+@@ -0,0 +1,254 @@
++#include "ts3ds_net.h"
++
++#include <3ds.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <arpa/inet.h>
++#include <netinet/in.h>
++#include <poll.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++
++#include "ts3ds.h"
++#include "ts3ds_internal.h"
++
++#define MAX_SOCKETS 8
++#define DEFAULT_TIMEOUT_MS 10000
++#define WAIT_NS INT64_C(2000000)
++/* Bigger reads fail on the console */
++#define MAX_READ 4096
++
++typedef struct net_socket {
++    int fd; /* 0 is a free slot */
++    uint32_t receive_ms;
++    uint32_t send_ms;
++    bool nonblocking;
++} net_socket;
++
++static net_socket sockets[MAX_SOCKETS];
++static LightLock sockets_lock = 1; /* Unlocked */
++static volatile bool cancelled;
++static volatile uint64_t control_ms;
++static volatile uint64_t control_ticks_ms;
++
++void ts3ds_cancel(int value) {
++    cancelled = value != 0;
++}
++
++bool ts3ds_is_cancelled(void) {
++    return cancelled;
++}
++
++static net_socket get_socket(int fd) {
++    net_socket found = { fd, DEFAULT_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, false };
++    LightLock_Lock(&sockets_lock);
++    for (int i = 0; i < MAX_SOCKETS; ++i)
++        if (sockets[i].fd == fd) found = sockets[i];
++    LightLock_Unlock(&sockets_lock);
++    return found;
++}
++
++static bool set_socket(int fd, net_socket value) {
++    bool stored = false;
++    LightLock_Lock(&sockets_lock);
++    for (int i = 0; i < MAX_SOCKETS && !stored; ++i) {
++        if (sockets[i].fd != fd) continue;
++        sockets[i] = value;
++        stored = true;
++    }
++    LightLock_Unlock(&sockets_lock);
++    return stored;
++}
++
++/* False, with errno, when there is no more to wait */
++static bool wait_more(uint64_t start, uint32_t timeout_ms) {
++    if (cancelled) {
++        errno = ECANCELED;
++        return false;
++    }
++    if (ts3ds_platform_monotonic_ms() - start >= timeout_ms) {
++        errno = EAGAIN;
++        return false;
++    }
++    svcSleepThread(WAIT_NS);
++    return true;
++}
++
++int ts3ds_net_socket(int family, int type, int protocol) {
++    net_socket value = { 0, DEFAULT_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, false };
++    int fd = socket(family, type, protocol);
++    if (fd < 0) return fd;
++    value.fd = fd;
++    if (fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK) < 0 ||
++        !set_socket(0, value)) {
++        close(fd);
++        errno = EMFILE;
++        return -1;
++    }
++    return fd;
++}
++
++int ts3ds_net_close(int fd) {
++    net_socket empty = { 0, 0, 0, false };
++    if (fd > 0) (void)set_socket(fd, empty);
++    return close(fd);
++}
++
++int ts3ds_net_connect(int fd, const struct sockaddr *address, socklen_t size) {
++    net_socket options = get_socket(fd);
++    uint64_t start = ts3ds_platform_monotonic_ms();
++    if (connect(fd, address, size) == 0) return 0;
++    if (errno != EINPROGRESS && errno != EAGAIN) return -1;
++    for (;;) {
++        struct pollfd item = { fd, POLLOUT, 0 };
++        int ready = poll(&item, 1, 0);
++        if (ready < 0) return -1;
++        if (ready > 0 && (item.revents & (POLLERR | POLLHUP | POLLNVAL))) {
++            errno = ECONNREFUSED;
++            return -1;
++        }
++        if (ready > 0 && (item.revents & POLLOUT)) return 0;
++        if (!wait_more(start, options.send_ms)) {
++            if (errno == EAGAIN) errno = ETIMEDOUT;
++            return -1;
++        }
++    }
++}
++
++ssize_t ts3ds_net_send(int fd, const void *data, size_t length, int flags) {
++    net_socket options = get_socket(fd);
++    uint64_t start = ts3ds_platform_monotonic_ms();
++    (void)flags; /* Not implemented by the console */
++    for (;;) {
++        ssize_t sent;
++        if (cancelled) {
++            errno = ECANCELED;
++            return -1;
++        }
++        sent = send(fd, data, length, 0);
++        if (sent >= 0) return sent;
++        /* ENOTCONN: still connecting */
++        if (errno != EAGAIN && errno != EWOULDBLOCK && errno != ENOTCONN)
++            return -1;
++        if (!wait_more(start, options.nonblocking ? 0 : options.send_ms))
++            return -1;
++    }
++}
++
++ssize_t ts3ds_net_recv(int fd, void *data, size_t length, int flags) {
++    net_socket options = get_socket(fd);
++    uint64_t start = ts3ds_platform_monotonic_ms();
++    (void)flags;
++    if (length > MAX_READ) length = MAX_READ;
++    for (;;) {
++        ssize_t received;
++        if (cancelled) {
++            errno = ECANCELED;
++            return -1;
++        }
++        received = recv(fd, data, length, 0);
++        if (received >= 0) return received;
++        if (errno != EAGAIN && errno != EWOULDBLOCK) return -1;
++        if (!wait_more(start, options.nonblocking ? 0 : options.receive_ms))
++            return -1;
++    }
++}
++
++ssize_t ts3ds_net_write(int fd, const void *data, size_t length) {
++    return ts3ds_net_send(fd, data, length, 0);
++}
++
++ssize_t ts3ds_net_read(int fd, void *data, size_t length) {
++    return ts3ds_net_recv(fd, data, length, 0);
++}
++
++int ts3ds_net_setsockopt(int fd, int level, int option, const void *value,
++                         socklen_t size) {
++    if (level == SOL_SOCKET &&
++        (option == SO_RCVTIMEO || option == SO_SNDTIMEO)) {
++        const struct timeval *time = value;
++        net_socket options = get_socket(fd);
++        uint32_t ms = (uint32_t)(time->tv_sec * 1000 + time->tv_usec / 1000);
++        if (option == SO_RCVTIMEO) options.receive_ms = ms;
++        else options.send_ms = ms;
++        return set_socket(fd, options) ? 0 : -1;
++    }
++    return setsockopt(fd, level, option, value, size);
++}
++
++/* The library only uses it to turn O_NONBLOCK on and off */
++int ts3ds_net_fcntl(int fd, int command, int flags) {
++    net_socket options = get_socket(fd);
++    if (command == F_GETFL) return options.nonblocking ? O_NONBLOCK : 0;
++    if (command != F_SETFL) return -1;
++    options.nonblocking = (flags & O_NONBLOCK) != 0;
++    return set_socket(fd, options) ? 0 : -1;
++}
++
++typedef struct resolved_address {
++    struct addrinfo info;
++    struct sockaddr_in address;
++} resolved_address;
++
++int ts3ds_net_getaddrinfo(const char *host, const char *port,
++                          const struct addrinfo *hints,
++                          struct addrinfo **result) {
++    resolved_address *resolved;
++    uint32_t ipv4 = 0;
++    *result = NULL;
++    if (ts3ds_app_resolve(host, &ipv4) != 0) return EAI_NONAME;
++    resolved = calloc(1, sizeof(*resolved));
++    if (!resolved) return EAI_MEMORY;
++    resolved->address.sin_family = AF_INET;
++    resolved->address.sin_port = htons((uint16_t)atoi(port));
++    resolved->address.sin_addr.s_addr = htonl(ipv4);
++    resolved->info.ai_family = AF_INET;
++    resolved->info.ai_socktype = hints ? hints->ai_socktype : 0;
++    resolved->info.ai_addr = (struct sockaddr *)&resolved->address;
++    resolved->info.ai_addrlen = sizeof(resolved->address);
++    *result = &resolved->info;
++    return 0;
++}
++
++void ts3ds_net_freeaddrinfo(struct addrinfo *result) {
++    free(result); /* It is the first field */
++}
++
++/* Days since 1970, for the Gregorian calendar */
++static int64_t days_from_date(int year, int month, int day) {
++    int64_t y = month <= 2 ? year - 1 : year;
++    int64_t era = y / 400;
++    int64_t year_of_era = y - era * 400;
++    int64_t day_of_year = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 +
++                          day - 1;
++    return era * 146097 + year_of_era * 365 + year_of_era / 4 -
++           year_of_era / 100 + day_of_year - 719468;
++}
++
++void ts3ds_set_control_time(const char *text) {
++    int year, month, day, hour, minute, second;
++    uint64_t now;
++    /* Once is enough, and then it never goes back */
++    if (control_ms) return;
++    if (!text || sscanf(text, "%4d-%2d-%2dT%2d:%2d:%2d", &year, &month, &day,
++                        &hour, &minute, &second) != 6 ||
++        year < 2026 || month < 1 || month > 12)
++        return;
++    now = (uint64_t)(days_from_date(year, month, day) * 86400 + hour * 3600 +
++                     minute * 60 + second) * 1000;
++    control_ticks_ms = ts3ds_platform_monotonic_ms();
++    control_ms = now;
++}
++
++uint64_t ts3ds_wall_ms(void) {
++    if (!control_ms) return (uint64_t)time(NULL) * 1000;
++    return control_ms + (ts3ds_platform_monotonic_ms() - control_ticks_ms);
++}
++
++time_t ts3ds_time(time_t *result) {
++    time_t now = (time_t)(ts3ds_wall_ms() / 1000);
++    if (result) *result = now;
++    return now;
++}
+diff --git a/src/ts3ds_net.h b/src/ts3ds_net.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..ea8067314167034a64353174fec828a34c21a827
+--- /dev/null
++++ b/src/ts3ds_net.h
+@@ -0,0 +1,27 @@
++#ifndef TS3DS_NET_H
++#define TS3DS_NET_H
++
++/* Added by gitaway. On the 3DS a blocking socket call can't be interrupted,
++ * and SO_RCVTIMEO/SO_SNDTIMEO are not implemented. Here every socket is non
++ * blocking, and the waits are short sleeps that end when the timeout expires
++ * or when ts3ds_cancel() is called. */
++
++#include "lwip/netdb.h"
++#include "lwip/sockets.h"
++
++int ts3ds_net_socket(int family, int type, int protocol);
++int ts3ds_net_connect(int fd, const struct sockaddr *address, socklen_t size);
++ssize_t ts3ds_net_send(int fd, const void *data, size_t length, int flags);
++ssize_t ts3ds_net_recv(int fd, void *data, size_t length, int flags);
++ssize_t ts3ds_net_write(int fd, const void *data, size_t length);
++ssize_t ts3ds_net_read(int fd, void *data, size_t length);
++int ts3ds_net_close(int fd);
++int ts3ds_net_setsockopt(int fd, int level, int option, const void *value,
++                         socklen_t size);
++int ts3ds_net_fcntl(int fd, int command, int flags);
++int ts3ds_net_getaddrinfo(const char *host, const char *port,
++                          const struct addrinfo *hints,
++                          struct addrinfo **result);
++void ts3ds_net_freeaddrinfo(struct addrinfo *result);
++
++#endif

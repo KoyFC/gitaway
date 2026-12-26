@@ -20,8 +20,8 @@ CXXFLAGS	:=	-g -Wall -Wextra -O2 -mword-relocations -ffunction-sections \
 			$(ARCH) $(INCLUDE) -D__3DS__ $(MBEDTLS_FLAGS) -fno-rtti -fno-exceptions -std=gnu++20
 LDFLAGS		=	-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
 
-LIBS		:=	-lcitro2d -lcitro3d -lmbedtls -lmbedx509 -ltfpsacrypto -lctru -lm
-LIBDIRS		:=	$(CTRULIB) $(TOPDIR)/deps/3ds
+LIBS		:=	-lcitro2d -lcitro3d -lts3ds -lmbedtls -lmbedx509 -ltfpsacrypto -lctru -lm
+LIBDIRS		:=	$(CTRULIB) $(TOPDIR)/deps/3ds $(TOPDIR)/deps/libts3ds
 
 # This Makefile runs twice: first here, then again inside build/.
 ifneq ($(BUILD),$(notdir $(CURDIR)))
@@ -51,7 +51,7 @@ TEST_SOURCES	:=	$(wildcard source/core/*.cpp tests/*.cpp)
 
 .PHONY: all test deps clean
 
-all: deps/3ds/version
+all: deps/libts3ds/version
 	@mkdir -p $(BUILD)
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
@@ -62,8 +62,12 @@ test: deps/pc/version
 		-Ldeps/pc/lib -lmbedtls -lmbedx509 -ltfpsacrypto -o $(BUILD)/tests
 	@$(BUILD)/tests
 
-# Mbed TLS: downloaded and built only once, unless its options change
-deps: deps/3ds/version deps/pc/version
+# Downloaded and built only once, unless their options or changes do
+deps: deps/libts3ds/version deps/pc/version
+
+deps/libts3ds/version: libts3ds/build.sh libts3ds/gitaway.patch deps/3ds/version
+	@echo "Building libts3ds..."
+	@libts3ds/build.sh
 
 deps/%/version: mbedtls/build.sh mbedtls/mbedtls_config.h mbedtls/crypto_config.h
 	@echo "Building Mbed TLS ($*)..."

@@ -1,2 +1,4 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# It changes files with Windows line endings, so Git must not touch it
+3ds/libts3ds/gitaway.patch -text
