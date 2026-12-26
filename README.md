@@ -4,7 +4,7 @@ A Nintendo 3DS homebrew app for checking and tweaking the code on your PC while 
 
 ## Current status
 
-You can view the changes in the repos of your PC on the 3DS, over local Wi-Fi. Everything is read-only for now.
+You can view the changes in the repos of your PC on the 3DS, at home or away from it. The connection is encrypted with [Tailscale](https://tailscale.com). Everything is read-only for now.
 
 - **Server:** lists repos, changed files and diffs.
 - **3DS client:** shows them, with colors for the added and removed lines.
@@ -22,7 +22,8 @@ You can view the changes in the repos of your PC on the 3DS, over local Wi-Fi. E
 ## Requirements
 
 - **Server:** Node 24 or later, npm and git.
-- **3DS client:** devkitPro with devkitARM, libctru, citro2d, citro3d and the 3DS tools, with the `DEVKITPRO` and `DEVKITARM` variables set.
+- **3DS client:** devkitPro with devkitARM, libctru, citro2d, citro3d and the 3DS tools, with the `DEVKITPRO` and `DEVKITARM` variables set. The first build also needs git, curl, CMake and Internet access, to download [its libraries](#libraries-of-the-3ds-client).
+- **Connection:** a Tailscale account, with Tailscale running on the PC.
 
 ## Commands
 
@@ -71,46 +72,82 @@ The config is in `~/.config/gitaway/config.json`, outside the repo so that it ca
 
 3. Start the server with `npm run dev`, or with `npm run build` and `npm start`.
 
-Restart the server after any change to the file. To revoke a key, delete its device from `devices`.
+Restart the server after any change to the file. To revoke a key, delete its device from `devices` and restart.
 
 Repos are searched up to 4 levels below each root, including the ones inside other repos. Symbolic links and `node_modules` are skipped.
 
-The server listens on `127.0.0.1:8420`, so only the PC itself can reach it. The `GITAWAY_HOST` and `GITAWAY_PORT` variables change the address. There is no HTTPS yet: on any other address, the key and your code travel unencrypted.
+The server listens on `127.0.0.1:8420`, so only the PC itself can reach it, and Tailscale brings the connections of the 3DS there. Leave it like that: with `GITAWAY_HOST` on any other address, the key and your code travel unencrypted. `GITAWAY_PORT` changes the port.
 
 ## Using the 3DS client
 
-You need a 3DS that can run homebrew, in the same Wi-Fi as the PC.
+You need a 3DS that can run homebrew. The console joins your Tailscale network as one more device, so it works at home and on any other Wi-Fi without changing anything. No port is opened in the router.
 
-**Use it only on your home Wi-Fi.** There is no HTTPS yet, so anyone on the same network could read the key and your code.
+### Tailscale
+
+1. In the [access controls](https://console.tailscale.com/admin/acls/file), create a tag for the console and let it reach only gitaway on your PC. `100.64.0.1` is the Tailscale address of the PC (`tailscale ip -4`):
+
+   ```json
+   {
+     "tagOwners": { "tag:gitaway": ["autogroup:admin"] },
+     "grants": [
+       { "src": ["autogroup:member"], "dst": ["*"], "ip": ["*"] },
+       { "src": ["tag:gitaway"], "dst": ["100.64.0.1"], "ip": ["tcp:8420"] }
+     ]
+   }
+   ```
+
+   The first grant is for your own devices: keep the ones that you already have. Without the default "allow everything" rule, the console can't reach anything else in your network.
+2. In [Keys](https://console.tailscale.com/admin/settings/keys), generate an auth key that is **not reusable** and **not ephemeral**, with the tag `tag:gitaway`. Devices with a tag don't expire, so this is done only once.
 
 ### On the PC
 
 1. Follow [Configuration](#configuration) to create a key for the 3DS and choose your folders.
-2. Find the address of the PC in the Wi-Fi, for example with `ip -4 addr`. It is a good idea to reserve it in the router, so that it does not change.
-3. Start the server on that address, from `server/`:
+2. Start the server from `server/`, with `npm run dev` or `npm start`.
+3. Let Tailscale pass its connections to the server. This is kept after restarting the PC:
 
    ```bash
-   GITAWAY_HOST=192.168.1.50 npm run dev
+   sudo tailscale serve --bg --tcp=8420 tcp://localhost:8420
    ```
 
-   Avoid `0.0.0.0`: it would also open the server to your other networks, such as a VPN.
-4. If the PC has a firewall, allow TCP port 8420 from your home network only.
+   To undo it: `sudo tailscale serve --tcp=8420 off`.
+
+The PC has to be on and not sleeping. Don't use `tailscale funnel`, which would open the server to the whole Internet.
 
 ### On the SD card
 
 1. Copy `3ds/gitaway.3dsx` to `/3ds/gitaway/gitaway.3dsx`.
-2. Create `/3ds/gitaway/config.txt` with the address of the PC and the key:
+2. Create `/3ds/gitaway/config.txt` with the Tailscale address of the PC and the two keys:
 
    ```ini
    # The port is optional: 8420 by default
-   server=192.168.1.50:8420
+   server=100.64.0.1:8420
    key=<device key>
+   tailscale_key=<auth key>
    ```
 
-   `server` must be an IPv4 address, not a name. The app never shows the address or the key on screen.
-3. Open gitaway from the Homebrew Launcher.
+   `server` must be an IPv4 address, not a name. The app never shows the address or the keys on screen.
+3. Open gitaway from the Homebrew Launcher. When it shows your repos, delete the `tailscale_key` line: the console already has its own identity, in `tailscale.state`.
 
-The key is stored as plain text. If you lose the SD card, delete the device from the config of the server and restart it.
+### If you lose the console
+
+The SD card has the key of the device and the identity of the console, both unencrypted. Whoever has them can read your repos while the PC is on, so revoke both:
+
+1. In [Machines](https://console.tailscale.com/admin/machines), remove `gitaway-3ds`. It can't reach the PC any more.
+2. Delete the device from `~/.config/gitaway/config.json` and restart the server.
+
+To use it again, or another console, delete `/3ds/gitaway/tailscale.state` and repeat the steps with new keys.
+
+### What is exposed
+
+- **To the Internet:** nothing. The server is only in your Tailscale network.
+- **To the devices of your network that the rules allow:** without a key, only `/api/health`, which just says that it works, and errors. After several wrong keys, the next ones are rejected for a while, and only the right key is accepted. The size and the duration of the requests are limited.
+- **To Tailscale:** the names, addresses and connection times of your devices. The content is encrypted between the 3DS and the PC, also when it goes through one of its relays.
+
+The app writes the key only in a connection that is already open inside the encrypted tunnel, so it is never sent to another address, or if the console was removed from the network.
+
+### Without Tailscale
+
+At home, the console can also connect directly to the PC, but **nothing is encrypted**: anyone in the same network could read the key and your code. If you accept it, start the server with `GITAWAY_HOST=<address of the PC>`, and use that address with `allow_http=yes` in `config.txt`. It only works with private addresses (`10.x.x.x`, `172.16.x.x` to `172.31.x.x` and `192.168.x.x`).
 
 ### Controls
 
@@ -127,15 +164,30 @@ The key is stored as plain text. If you lose the SD card, delete the device from
 
 You can also touch a row to select it, and touch it again to open it.
 
-The list of files and the diff reload by themselves every 5 seconds, without losing your place. The list of repos only reloads with X.
+The list of files and the diff reload by themselves every 5 seconds, without losing your place. On a slow network, or after an error, they wait longer, up to a minute. The list of repos only reloads with X.
 
 In the list of files, the green letter is what is staged and the orange one is what is not. They are the same letters as in `git status --short`. If a file has both, what is not staged opens first.
 
 ### Limits
 
+- The Tailscale library of the console is a young unofficial project. It is not made or reviewed by Tailscale.
+- Joining the network takes a few seconds each time the app is opened. Networks that need a web page to log in don't work.
 - Very big diffs and lines are cut by the server, and the app shows a warning.
 - Characters that are not in the font of the console, such as emojis, are shown as a replacement symbol.
 - Control characters are shown like in git: `^M` at the end of a line is a Windows line ending.
+
+### Libraries of the 3DS client
+
+`make` downloads fixed versions of them, checks their content and builds them in `3ds/deps/`. If you share `gitaway.3dsx`, include their licenses.
+
+| Library | Use | License |
+| --- | --- | --- |
+| [libts3ds](https://github.com/cadl/libts3ds), with the changes in `3ds/libts3ds/gitaway.patch` | Tailscale | MIT |
+| [WireGuard for lwIP](https://github.com/smartalock/wireguard-lwip) and [lwIP](https://github.com/lwip-tcpip/lwip), in libts3ds | Encrypted tunnel | BSD-3-Clause |
+| [cJSON](https://github.com/DaveGamble/cJSON), in libts3ds | Messages of Tailscale | MIT |
+| [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) 4.1 LTS | Connection to the relays | Apache-2.0 |
+
+The changes to libts3ds let every wait be cancelled, verify the relays with the current Mbed TLS, take the time from Tailscale and use the relay of the PC.
 
 ## API
 
@@ -153,6 +205,7 @@ Errors are always `{ "message": "..." }`:
 | 400 | A parameter is missing or not valid |
 | 401 | The key is missing or wrong |
 | 404 | The repo does not exist, or the file has no changes of that kind |
+| 429 | Too many requests with a wrong key. See `Retry-After` |
 | 504 | Git took more than 10 seconds |
 
 ### `GET /api/health`
