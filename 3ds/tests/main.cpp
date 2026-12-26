@@ -2,11 +2,13 @@
 
 void testJsonReader();
 void testApi();
+void testConfig();
 
 int main()
 {
 	testJsonReader();
 	testApi();
+	testConfig();
 
 	if (failures > 0)
 	{
