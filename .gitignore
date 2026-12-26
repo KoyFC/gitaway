@@ -134,3 +134,9 @@ dist
 .yarn/build-state.yml
 .yarn/install-state.gz
 .pnp.*
+
+# 3DS
+/3ds/build/
+*.elf
+*.3dsx
+*.smdh
