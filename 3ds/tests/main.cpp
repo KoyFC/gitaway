@@ -3,6 +3,7 @@
 void testJsonReader();
 void testApi();
 void testConfig();
+void testDnsQuery();
 void testHttpRequest();
 void testPatch();
 
@@ -11,6 +12,7 @@ int main()
 	testJsonReader();
 	testApi();
 	testConfig();
+	testDnsQuery();
 	testHttpRequest();
 	testPatch();
 
