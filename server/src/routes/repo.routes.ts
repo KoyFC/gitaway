@@ -6,6 +6,7 @@ export function repoRoutes(repoController: RepoController) {
 
   // Lambdas so the controller methods keep their `this`
   router.get("/repos", (req, res) => repoController.findAll(req, res));
+  router.get("/status", (req, res) => repoController.getStatus(req, res));
 
   return router;
 }
