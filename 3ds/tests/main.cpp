@@ -1,10 +1,12 @@
 #include "check.hpp"
 
 void testJsonReader();
+void testApi();
 
 int main()
 {
 	testJsonReader();
+	testApi();
 
 	if (failures > 0)
 	{
