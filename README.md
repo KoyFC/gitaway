@@ -4,12 +4,10 @@ A Nintendo 3DS homebrew app for checking and tweaking the code on your PC while 
 
 ## Current status
 
-The server can already show the changes in your repos, but the client does not talk to it yet.
+You can view the changes in the repos of your PC on the 3DS, over local Wi-Fi. Everything is read-only for now.
 
-- **Server:** lists repos, changed files and diffs. It is read-only.
-- **3DS client:** shows a line of text on each screen and exits with START.
-
-First goal: view a real diff from the PC on the 3DS over local Wi-Fi.
+- **Server:** lists repos, changed files and diffs.
+- **3DS client:** shows them, with colors for the added and removed lines.
 
 ## Platforms
 
@@ -46,6 +44,7 @@ The server needs a config file to start: see [Configuration](#configuration).
 
 ```bash
 make        # build gitaway.3dsx
+make test   # test on the PC the code that does not need a console (uses g++)
 make clean  # remove build output
 ```
 
@@ -77,6 +76,64 @@ Restart the server after any change to the file. To revoke a key, delete its dev
 Repos are searched up to 4 levels below each root, including the ones inside other repos. Symbolic links and `node_modules` are skipped.
 
 The server listens on `127.0.0.1:8420`, so only the PC itself can reach it. The `GITAWAY_HOST` and `GITAWAY_PORT` variables change the address. There is no HTTPS yet: on any other address, the key and your code travel unencrypted.
+
+## Using the 3DS client
+
+You need a 3DS that can run homebrew, in the same Wi-Fi as the PC.
+
+**Use it only on your home Wi-Fi.** There is no HTTPS yet, so anyone on the same network could read the key and your code.
+
+### On the PC
+
+1. Follow [Configuration](#configuration) to create a key for the 3DS and choose your folders.
+2. Find the address of the PC in the Wi-Fi, for example with `ip -4 addr`. It is a good idea to reserve it in the router, so that it does not change.
+3. Start the server on that address, from `server/`:
+
+   ```bash
+   GITAWAY_HOST=192.168.1.50 npm run dev
+   ```
+
+   Avoid `0.0.0.0`: it would also open the server to your other networks, such as a VPN.
+4. If the PC has a firewall, allow TCP port 8420 from your home network only.
+
+### On the SD card
+
+1. Copy `3ds/gitaway.3dsx` to `/3ds/gitaway/gitaway.3dsx`.
+2. Create `/3ds/gitaway/config.txt` with the address of the PC and the key:
+
+   ```ini
+   # The port is optional: 8420 by default
+   server=192.168.1.50:8420
+   key=<device key>
+   ```
+
+   `server` must be an IPv4 address, not a name. The app never shows the address or the key on screen.
+3. Open gitaway from the Homebrew Launcher.
+
+The key is stored as plain text. If you lose the SD card, delete the device from the config of the server and restart it.
+
+### Controls
+
+| Button | Lists | Diff |
+| --- | --- | --- |
+| D-pad | Move | Scroll |
+| Circle pad | Move | Scroll faster |
+| L / R | Previous / next page | Previous / next page |
+| A | Open | |
+| B | Back, or cancel while loading | Back |
+| X | Reload, or try again after an error | Same |
+| Y | | Switch between staged and not staged |
+| START | Exit | Exit |
+
+You can also touch a row to select it, and touch it again to open it.
+
+In the list of files, the green letter is what is staged and the orange one is what is not. They are the same letters as in `git status --short`. If a file has both, what is not staged opens first.
+
+### Limits
+
+- Very big diffs and lines are cut by the server, and the app shows a warning.
+- Characters that are not in the font of the console, such as emojis, are shown as a replacement symbol.
+- Control characters are shown like in git: `^M` at the end of a line is a Windows line ending.
 
 ## API
 
