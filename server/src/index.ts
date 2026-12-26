@@ -1,4 +1,6 @@
 import express from "express";
+import { DeviceAuthenticator } from "#contexts/devices/application/device.authenticator.js";
+import { getConfigPath, loadServerConfig } from "#utils/config.js";
 import { createApp } from "#utils/create-app.js";
 
 const host = process.env.GITAWAY_HOST ?? "127.0.0.1";
@@ -7,9 +9,16 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error("GITAWAY_PORT must be an integer from 1 to 65535");
 }
 
+const config = loadServerConfig(getConfigPath());
+if (config.devices.length === 0) {
+  console.warn("No devices yet, so only /api/health will answer. Add one with: npm run device:add -- <name>");
+}
+
 const app = express();
 
-createApp(app);
+const authenticator = new DeviceAuthenticator(config.devices);
+
+createApp(app, { authenticator });
 
 app.listen(port, host, (error) => {
   // Express 5 also calls this when listening fails
