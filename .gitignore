@@ -137,6 +137,7 @@ dist
 
 # 3DS
 /3ds/build/
+/3ds/deps/
 *.elf
 *.3dsx
 *.smdh
