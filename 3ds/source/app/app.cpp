@@ -1,13 +1,11 @@
 #include "app.hpp"
 
-#include "network.hpp"
 #include "ui.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <functional>
 
 namespace {
 
@@ -18,6 +16,12 @@ constexpr size_t MAX_CONFIG_BYTES = 4096;
 
 // Counted from the end of the last one
 constexpr uint64_t REFRESH_INTERVAL_MS = 5'000;
+// On a slow network, it waits this many times what the last one took
+constexpr uint64_t REFRESH_DURATION_FACTOR = 4;
+// It must be less than the time that the connection stays open without use
+constexpr uint64_t MAX_REFRESH_INTERVAL_MS = 60'000;
+// Without Wi-Fi nothing is sent, and it comes back soon after opening the lid
+constexpr uint64_t WIFI_RETRY_MS = 2'000;
 
 constexpr float MARGIN = 10.0f;
 constexpr float BAR_HEIGHT = 24.0f;
@@ -55,20 +59,57 @@ const char* getHttpErrorMessage(HttpError error)
 {
 	switch (error)
 	{
-	case HttpError::CannotConnect:
-		return "Can't connect to the server. Check that it is running, that it listens on the Wi-Fi address "
-			"of the PC, and that \"server\" is right in config.txt.";
 	case HttpError::Timeout:
-		return "The server does not answer. Check that the PC is on and in the same Wi-Fi, and that its "
-			"firewall allows the port.";
+		return "The PC was reached, but the response did not arrive in time. Try again in a moment.";
 	case HttpError::ConnectionLost:
-		return "The connection was lost before the response ended.";
+		return "The PC was reached, but the connection was closed. Check that the gitaway server is running.";
 	case HttpError::ResponseTooLarge:
 		return "The response is too large for this app (more than 512 KiB).";
 	case HttpError::OutOfMemory:
 		return "There is not enough memory for the response.";
 	default:
 		return "The response is not from a gitaway server. Check the port in config.txt.";
+	}
+}
+
+const char* getConnectionErrorMessage(RequestError error, bool isTailscale)
+{
+	switch (error)
+	{
+	case RequestError::NoWifi:
+		return "There is no Wi-Fi connection. Turn it on, or check it in System Settings.";
+	case RequestError::TailscaleUnreachable:
+		return "Can't reach Tailscale. Check that this Wi-Fi has Internet access, and that it does not need a "
+			"web page to log in.";
+	case RequestError::TailscaleNotJoined:
+		return "This console is not in your Tailscale network, or it was removed. Add \"tailscale_key\" to "
+			"config.txt, as the README explains.";
+	case RequestError::PcNotFound:
+		return "The PC is not in your Tailscale network, or its rules don't let this console reach it. Check "
+			"\"server\" in config.txt.";
+	case RequestError::PcTimeout:
+		return isTailscale ? "The PC does not answer. Check that it is on, not sleeping, and connected to Tailscale."
+			: "The PC does not answer. Check that it is on and in the same Wi-Fi, and that its firewall allows the port.";
+	case RequestError::PcRefused:
+		return isTailscale ? "The PC is on, but it did not accept the connection. Check \"tailscale serve\" on the PC, "
+				"and the port in config.txt."
+			: "Can't connect to the PC. Check that the server is running on its Wi-Fi address, and \"server\" in "
+				"config.txt.";
+	default:
+		return "The console could not start the network. Close the app and open it again.";
+	}
+}
+
+const char* getPhaseMessage(RequestWorker::Phase phase)
+{
+	switch (phase)
+	{
+	case RequestWorker::Phase::Joining:
+		return "Joining your Tailscale network...";
+	case RequestWorker::Phase::Connecting:
+		return "Connecting to the PC...";
+	default:
+		return "";
 	}
 }
 
@@ -226,9 +267,9 @@ void drawTopMessage(std::string_view title, u32 titleColor, std::string_view tex
 
 void App::update(const Input& input)
 {
-	if (state == State::Loading && request.update(getTimeMs()))
+	if (state == State::Loading && request.isFinished())
 		finishLoad();
-	if (isRefreshing && request.update(getTimeMs()))
+	if (isRefreshing && request.isFinished())
 		finishRefresh();
 	// Not in the list of repos, because the server has to search all its folders
 	if (state == State::Ready && screen != Screen::Repos && !isRefreshing && getTimeMs() >= nextRefreshTime)
@@ -256,83 +297,79 @@ void App::update(const Input& input)
 
 void App::load()
 {
-	request.reset();
+	request.cancel();
 	isRefreshing = false;
 	state = State::Loading;
+	etag.clear();
 
 	// Only here, so that a repo from one server is never asked to another one
 	if (screen == Screen::Repos && !readConfig())
 		return;
-	if (!network::isWifiConnected())
-		return fail("There is no Wi-Fi connection. Turn it on, or check it in System Settings.");
-	if (!network::startSockets())
-		return fail("The console could not start the network.");
-	request.start(config, getTarget(), getTimeMs());
+	request.start(config, getTarget(), "");
 }
 
 void App::finishLoad()
 {
-	const HttpError error = request.getError();
 	const int status = request.getStatus();
-
-	if (error != HttpError::None)
-	{
-		const std::string detail = request.getErrorDetail();
-		request.reset();
-		network::stopSockets();
-		if (!network::isWifiConnected())
-			return fail("The Wi-Fi connection was lost.");
-		return fail(getHttpErrorMessage(error) + (detail.empty() ? "" : " (" + detail + ")"));
-	}
+	if (request.getError() != RequestError::None)
+		return fail(getRequestErrorMessage());
 	if (status != 200)
 		return fail(getStatusMessage(status, parseErrorMessage(request.getBody()), screen == Screen::Diff));
 	if (!parseResponse())
 		return fail("The response could not be read. The app and the server may be different versions.");
 
-	request.reset();
+	const uint64_t durationMs = request.getDurationMs();
+	request.cancel();
 	state = State::Ready;
-	scheduleRefresh(false);
+	scheduleRefresh(false, durationMs);
 }
 
 void App::startRefresh()
 {
-	if (!network::isWifiConnected() || !network::startSockets())
-		return scheduleRefresh(true);
 	isRefreshing = true;
-	request.start(config, getTarget(), getTimeMs());
+	request.start(config, getTarget(), etag);
 }
 
 void App::finishRefresh()
 {
-	const bool isNetworkError = request.getError() != HttpError::None;
+	const RequestError error = request.getError();
 	const int status = request.getStatus();
+	const uint64_t durationMs = request.getDurationMs();
 	isRefreshing = false;
 
 	// The content is not valid any more, as when the file was committed
 	if (status >= 400 && status < 500)
 		return fail(getStatusMessage(status, parseErrorMessage(request.getBody()), screen == Screen::Diff));
 
-	const bool isUpdated = status == 200 && parseResponse();
-	request.reset();
-	if (isNetworkError)
-		network::stopSockets();
-	scheduleRefresh(!isUpdated);
+	const bool isUpdated = status == 304 || (status == 200 && parseResponse());
+	request.cancel();
+	scheduleRefresh(!isUpdated, durationMs);
+	if (error == RequestError::NoWifi)
+		nextRefreshTime = getTimeMs() + WIFI_RETRY_MS;
 }
 
-void App::scheduleRefresh(bool failed)
+void App::scheduleRefresh(bool failed, uint64_t durationMs)
 {
 	hasRefreshFailed = failed;
-	nextRefreshTime = getTimeMs() + REFRESH_INTERVAL_MS;
+	refreshFailures = failed ? std::min(refreshFailures + 1, 4) : 0;
+	const uint64_t interval = failed ? REFRESH_INTERVAL_MS << refreshFailures
+		: std::max(REFRESH_INTERVAL_MS, durationMs * REFRESH_DURATION_FACTOR);
+	nextRefreshTime = getTimeMs() + std::min(interval, MAX_REFRESH_INTERVAL_MS);
+}
+
+std::string App::getRequestErrorMessage()
+{
+	const RequestError error = request.getError();
+	const std::string& detail = request.getErrorDetail();
+	const char* message = error == RequestError::Http ? getHttpErrorMessage(request.getHttpError())
+		: getConnectionErrorMessage(error, isTailscaleAddress(config.address));
+	return std::string(message) + (detail.empty() || error == RequestError::NoWifi ? "" : " (" + detail + ")");
 }
 
 // If it returns false, the previous content has not changed
 bool App::parseResponse()
 {
 	const std::string_view body = request.getBody();
-	const size_t bodyHash = std::hash<std::string_view>()(body);
-	if (state == State::Ready && bodyHash == lastBodyHash)
-		return true;
-
 	switch (screen)
 	{
 	case Screen::Repos:
@@ -370,13 +407,13 @@ bool App::parseResponse()
 		break;
 	}
 	}
-	lastBodyHash = bodyHash;
+	etag = request.getEtag();
 	return true;
 }
 
 void App::fail(std::string message)
 {
-	request.reset();
+	request.cancel();
 	isRefreshing = false;
 	errorMessage = std::move(message);
 	state = State::Failed;
@@ -423,9 +460,11 @@ void App::goBack()
 	}
 
 	// The previous screen still has its content
-	request.reset();
+	request.cancel();
 	isRefreshing = false;
 	hasRefreshFailed = false;
+	refreshFailures = 0;
+	etag.clear();
 	// It could have changed while it was not on screen
 	nextRefreshTime = 0;
 	state = State::Ready;
@@ -529,7 +568,7 @@ void App::scrollDiff(float lines, float columns)
 void App::drawTop() const
 {
 	if (state == State::Loading)
-		return drawTopMessage("Loading...", color::ACCENT, "");
+		return drawTopMessage("Loading...", color::ACCENT, getPhaseMessage(request.getPhase()));
 	if (state == State::Failed)
 		return drawTopMessage("Could not load", color::ERROR, errorMessage);
 

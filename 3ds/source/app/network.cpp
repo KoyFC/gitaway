@@ -14,6 +14,7 @@ constexpr size_t SOCKET_MEMORY_BYTES = 0x100000;
 constexpr u32 AC_CONNECTED = 3;
 
 bool isAcReady = false;
+bool isSslReady = false;
 u32* socketMemory = nullptr;
 
 } // namespace
@@ -21,11 +22,15 @@ u32* socketMemory = nullptr;
 void init()
 {
 	isAcReady = R_SUCCEEDED(acInit());
+	// For the random numbers. Kept open, because several threads use it at once.
+	isSslReady = R_SUCCEEDED(sslcInit(0));
 }
 
 void exit()
 {
 	stopSockets();
+	if (isSslReady)
+		sslcExit();
 	if (isAcReady)
 		acExit();
 }

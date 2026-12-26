@@ -71,13 +71,34 @@ bool isValidKey(std::string_view key)
 	return true;
 }
 
+// Reserved for private networks, so it can't be a server on the Internet
+bool isPrivateAddress(uint32_t address)
+{
+	return address >> 24 == 10 || address >> 20 == 0xAC1 || address >> 16 == 0xC0A8;
+}
+
 } // namespace
+
+bool isTailscaleAddress(uint32_t address)
+{
+	// 100.64.0.0/10
+	return address >> 22 == 0x6440'0000 >> 22;
+}
+
+std::string formatAddress(uint32_t address)
+{
+	std::string text;
+	for (int shift = 24; shift >= 0; shift -= 8)
+		text += std::to_string((address >> shift) & 0xFF) + (shift > 0 ? "." : "");
+	return text;
+}
 
 const char* parseConfig(std::string_view text, Config& out)
 {
 	out = {};
 	bool hasServer = false;
 	bool hasKey = false;
+	bool isHttpAllowed = false;
 
 	// Some Windows editors add this invisible mark at the start
 	if (text.starts_with("\xEF\xBB\xBF"))
@@ -110,11 +131,31 @@ const char* parseConfig(std::string_view text, Config& out)
 			out.key = value;
 			hasKey = true;
 		}
+		else if (name == "tailscale_key")
+		{
+			if (!isValidKey(value))
+				return "\"tailscale_key\" is not a valid auth key.";
+			out.tailscaleKey = value;
+		}
+		else if (name == "allow_http")
+		{
+			if (value != "yes" && value != "no")
+				return "\"allow_http\" must be yes or no.";
+			isHttpAllowed = value == "yes";
+		}
 	}
 
 	if (!hasServer)
 		return "\"server\" is missing.";
 	if (!hasKey)
 		return "\"key\" is missing.";
+	if (!isTailscaleAddress(out.address))
+	{
+		if (!isPrivateAddress(out.address))
+			return "\"server\" must be the Tailscale address of the PC, which starts with 100.";
+		if (!isHttpAllowed)
+			return "\"server\" is not a Tailscale address, so anyone in the same network could read the key. "
+				"Use the Tailscale one, or add allow_http=yes to accept it.";
+	}
 	return nullptr;
 }

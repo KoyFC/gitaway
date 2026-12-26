@@ -2,9 +2,9 @@
 
 #include "api.hpp"
 #include "config.hpp"
-#include "http_request.hpp"
 #include "list_view.hpp"
 #include "patch.hpp"
+#include "request_worker.hpp"
 
 #include <3ds.h>
 
@@ -51,11 +51,13 @@ private:
 	// Same as loading, but the current content stays on screen meanwhile
 	void startRefresh();
 	void finishRefresh();
-	void scheduleRefresh(bool failed);
+	// failed is only for the network and the server
+	void scheduleRefresh(bool failed, uint64_t durationMs);
 	bool parseResponse();
 	void fail(std::string message);
 	bool readConfig();
 	std::string getTarget() const;
+	std::string getRequestErrorMessage();
 
 	void goBack();
 	void updateList(ListView& list, const Input& input);
@@ -80,11 +82,12 @@ private:
 	bool isRefreshing = false;
 	bool hasRefreshFailed = false;
 	uint64_t nextRefreshTime = 0;
-	// To do nothing if the response is the same as the last one
-	size_t lastBodyHash = 0;
+	int refreshFailures = 0;
+	// The version of the content on screen, so that the server only sends it if it changed
+	std::string etag;
 
 	Config config;
-	HttpRequest request;
+	RequestWorker request;
 
 	RepoList repoList;
 	ListView repoView;

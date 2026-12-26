@@ -1,54 +1,35 @@
 #include "http_request.hpp"
 
 #include <algorithm>
-#include <arpa/inet.h>
-#include <cerrno>
 #include <cstdlib>
-#include <cstring>
-#include <fcntl.h>
-#include <netinet/in.h>
-#include <poll.h>
 #include <strings.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 namespace {
 
-constexpr uint64_t CONNECT_TIMEOUT_MS = 5'000;
+// Without a total limit, because on a slow network a big diff needs its time.
+constexpr uint64_t SEND_TIMEOUT_MS = 10'000;
 // The server allows 10 seconds for each git command, and a diff needs several.
 // With less time, its 504 would never arrive.
-constexpr uint64_t TOTAL_TIMEOUT_MS = 30'000;
+constexpr uint64_t RESPONSE_TIMEOUT_MS = 30'000;
+constexpr uint64_t RECEIVE_TIMEOUT_MS = 15'000;
 
 constexpr size_t INITIAL_CAPACITY = 16 * 1024;
 constexpr size_t MAX_HEADER_BYTES = 8 * 1024;
 constexpr size_t MAX_CAPACITY = MAX_HEADER_BYTES + HttpRequest::MAX_BODY_BYTES;
 
-// Reading everything at once could take longer than a frame
+constexpr size_t MAX_ETAG_BYTES = 128;
+
+// So that a cancelled request ends soon
 constexpr int MAX_READS_PER_UPDATE = 8;
-// The 3DS handles reads of 8 KiB or more in another way, so stay below
-constexpr size_t MAX_READ_BYTES = 4 * 1024;
 
-bool wouldBlock(int code)
+std::string buildRequest(const Config& config, const std::string& target, const std::string& etag)
 {
-	return code == EAGAIN || code == EWOULDBLOCK || code == EINTR;
-}
-
-std::string buildRequest(const Config& config, const std::string& target)
-{
-	std::string host;
-	for (int shift = 24; shift >= 0; shift -= 8)
-	{
-		host += std::to_string((config.address >> shift) & 0xFF);
-		host += shift > 0 ? '.' : ':';
-	}
-	host += std::to_string(config.port);
-
 	return "GET " + target + " HTTP/1.1\r\n"
-		"Host: " + host + "\r\n"
+		"Host: " + formatAddress(config.address) + ":" + std::to_string(config.port) + "\r\n"
 		"Authorization: Bearer " + config.key + "\r\n"
 		"Accept: application/json\r\n"
-		"Connection: close\r\n"
-		"\r\n";
+		+ (etag.empty() ? "" : "If-None-Match: " + etag + "\r\n")
+		+ "\r\n";
 }
 
 // Reads the digits at the start of text. Returns false if there are none or too many.
@@ -66,59 +47,70 @@ bool parseLength(std::string_view text, size_t& out)
 	return digits > 0 && text.find_first_not_of(" \t", digits) == std::string_view::npos;
 }
 
+// It is sent back in a header. Without spaces, which no server uses in practice.
+bool isValidEtag(std::string_view etag)
+{
+	return !etag.empty() && etag.size() <= MAX_ETAG_BYTES
+		&& std::all_of(etag.begin(), etag.end(), [](char c) { return c > ' ' && c <= '~'; });
+}
+
+// Returns false if the line is not the header with that name, in lowercase
+bool readHeader(std::string_view line, std::string_view name, std::string_view& value)
+{
+	if (line.size() <= name.size() || line[name.size()] != ':'
+		|| strncasecmp(line.data(), name.data(), name.size()) != 0)
+		return false;
+	value = line.substr(name.size() + 1);
+	const size_t start = value.find_first_not_of(" \t");
+	value = start == std::string_view::npos ? std::string_view()
+		: value.substr(start, value.find_last_not_of(" \t") - start + 1);
+	return true;
+}
+
 } // namespace
 
-void HttpRequest::start(const Config& config, const std::string& target, uint64_t now)
+void HttpRequest::start(Stream& newStream, const Config& config, const std::string& target,
+	const std::string& knownEtag, uint64_t now)
 {
 	reset();
-	startTime = now;
-	request = buildRequest(config, target);
-
-	socketFd = socket(AF_INET, SOCK_STREAM, 0);
-	if (socketFd < 0)
-		return finishWithErrno(HttpError::CannotConnect, "socket");
-	if (fcntl(socketFd, F_SETFL, O_NONBLOCK) < 0)
-		return finishWithErrno(HttpError::CannotConnect, "fcntl");
-
-	sockaddr_in address = {};
-	address.sin_family = AF_INET;
-	address.sin_port = htons(config.port);
-	address.sin_addr.s_addr = htonl(config.address);
-	step = Step::Connecting;
-	if (connect(socketFd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0)
-		step = Step::Sending;
-	else if (errno != EINPROGRESS)
-		finishWithErrno(HttpError::CannotConnect, "connect");
+	stream = &newStream;
+	lastProgressTime = now;
+	request = buildRequest(config, target, knownEtag);
+	step = Step::Sending;
 }
 
 bool HttpRequest::update(uint64_t now)
 {
-	if (step == Step::Connecting)
-		updateConnecting();
 	if (step == Step::Sending)
-		updateSending();
+		updateSending(now);
 	if (step == Step::Receiving)
-		updateReceiving();
+		updateReceiving(now);
 
-	if (step != Step::Idle && step != Step::Finished)
+	if (step == Step::Sending || step == Step::Receiving)
 	{
-		const uint64_t limit = step == Step::Connecting ? CONNECT_TIMEOUT_MS : TOTAL_TIMEOUT_MS;
-		if (now - startTime >= limit)
+		const uint64_t limit = step == Step::Sending ? SEND_TIMEOUT_MS
+			: receivedBytes == 0 ? RESPONSE_TIMEOUT_MS : RECEIVE_TIMEOUT_MS;
+		if (now - lastProgressTime >= limit)
+		{
 			finish(HttpError::Timeout);
+			errorDetail = sentBytes == 0 ? "send" : receivedBytes == 0 ? "wait" : "recv";
+		}
 	}
 	return step == Step::Finished;
 }
 
 void HttpRequest::reset()
 {
-	closeSocket();
 	free(buffer);
 	buffer = nullptr;
 	capacity = 0;
 	receivedBytes = 0;
+	stream = nullptr;
 	request.clear();
 	sentBytes = 0;
 	status = 0;
+	etag.clear();
+	isStreamReusable = false;
 	bodyStart = 0;
 	bodySize = 0;
 	error = HttpError::None;
@@ -126,63 +118,46 @@ void HttpRequest::reset()
 	step = Step::Idle;
 }
 
-void HttpRequest::updateConnecting()
-{
-	pollfd item = {};
-	item.fd = socketFd;
-	item.events = POLLOUT;
-	const int result = poll(&item, 1, 0);
-	if (result < 0 && !wouldBlock(errno))
-		return finishWithErrno(HttpError::CannotConnect, "poll");
-	// The first send tells if it is really connected. SO_ERROR is not reliable on the
-	// 3DS, where the value is not translated to the usual error numbers.
-	if (result > 0 && item.revents != 0)
-		step = Step::Sending;
-}
-
-void HttpRequest::updateSending()
+void HttpRequest::updateSending(uint64_t now)
 {
 	while (sentBytes < request.size())
 	{
-		const size_t size = std::min(request.size() - sentBytes, MAX_READ_BYTES);
-		const ssize_t sent = send(socketFd, request.data() + sentBytes, size, 0);
-		if (sent < 0 && wouldBlock(errno))
+		const StreamResult result = stream->write(request.data() + sentBytes, request.size() - sentBytes);
+		if (result.state == StreamResult::State::Pending)
 			return;
-		if (sent < 0 && sentBytes == 0 && errno == ENOTCONN)
-		{
-			step = Step::Connecting;
-			return;
-		}
-		if (sent <= 0)
-			return finishWithErrno(sentBytes == 0 ? HttpError::CannotConnect : HttpError::ConnectionLost, "send");
-		sentBytes += static_cast<size_t>(sent);
+		if (result.state != StreamResult::State::Done)
+			return finishWithStream(result, "send");
+		sentBytes += result.bytes;
+		lastProgressTime = now;
 	}
 	step = Step::Receiving;
 }
 
-void HttpRequest::updateReceiving()
+void HttpRequest::updateReceiving(uint64_t now)
 {
 	for (int i = 0; i < MAX_READS_PER_UPDATE; i++)
 	{
 		if (receivedBytes == capacity && !growBuffer())
 			return;
 
-		const size_t size = std::min(capacity - receivedBytes, MAX_READ_BYTES);
-		const ssize_t received = recv(socketFd, buffer + receivedBytes, size, 0);
-		if (received < 0 && wouldBlock(errno))
+		const StreamResult result = stream->read(buffer + receivedBytes, capacity - receivedBytes);
+		if (result.state == StreamResult::State::Pending)
 			return;
-		if (received < 0)
-			return finishWithErrno(HttpError::ConnectionLost, "recv");
-		if (received == 0)
-			return finish(HttpError::ConnectionLost);
-		receivedBytes += static_cast<size_t>(received);
+		if (result.state != StreamResult::State::Done)
+			return finishWithStream(result, "recv");
+		receivedBytes += result.bytes;
+		lastProgressTime = now;
 
 		if (bodyStart == 0)
 			parseHeaders();
 		if (step == Step::Finished)
 			return;
 		if (bodyStart > 0 && receivedBytes - bodyStart >= bodySize)
+		{
+			// Bytes that nobody asked for would be taken as the next response
+			isStreamReusable = isStreamReusable && receivedBytes - bodyStart == bodySize;
 			return finish(HttpError::None);
+		}
 	}
 }
 
@@ -228,19 +203,30 @@ void HttpRequest::parseHeaders()
 
 	bool hasLength = false;
 	size_t length = 0;
+	isStreamReusable = headers.starts_with("HTTP/1.1");
 	while (!headers.empty())
 	{
 		const size_t lineEnd = headers.find("\r\n");
 		const std::string_view line = headers.substr(0, lineEnd);
 		headers = lineEnd == std::string_view::npos ? std::string_view() : headers.substr(lineEnd + 2);
 
-		constexpr std::string_view NAME = "content-length:";
-		if (line.size() <= NAME.size() || strncasecmp(line.data(), NAME.data(), NAME.size()) != 0)
-			continue;
-		const size_t valueStart = line.find_first_not_of(" \t", NAME.size());
-		if (valueStart == std::string_view::npos || !parseLength(line.substr(valueStart), length))
-			return finish(HttpError::InvalidResponse);
+		std::string_view value;
+		if (readHeader(line, "content-length", value))
+		{
+			if (!parseLength(value, length))
+				return finish(HttpError::InvalidResponse);
+			hasLength = true;
+		}
+		else if (readHeader(line, "connection", value) && strncasecmp(value.data(), "close", value.size()) == 0)
+			isStreamReusable = false;
+		else if (readHeader(line, "etag", value) && isValidEtag(value))
+			etag = value;
+	}
+	// It never has a body, even if it says the length of the content
+	if (code == 304)
+	{
 		hasLength = true;
+		length = 0;
 	}
 	if (!hasLength)
 		return finish(HttpError::InvalidResponse);
@@ -254,12 +240,14 @@ void HttpRequest::parseHeaders()
 
 void HttpRequest::finish(HttpError result)
 {
-	closeSocket();
 	// It has the key, and it is not needed any more
 	request.clear();
+	stream = nullptr;
 	if (result != HttpError::None)
 	{
 		status = 0;
+		etag.clear();
+		isStreamReusable = false;
 		bodyStart = 0;
 		bodySize = 0;
 	}
@@ -267,16 +255,9 @@ void HttpRequest::finish(HttpError result)
 	step = Step::Finished;
 }
 
-void HttpRequest::finishWithErrno(HttpError result, const char* stepName)
+void HttpRequest::finishWithStream(const StreamResult& result, const char* stepName)
 {
-	// Before closing the socket, which could change errno
-	errorDetail = std::string(stepName) + " " + std::to_string(errno);
-	finish(result);
-}
-
-void HttpRequest::closeSocket()
-{
-	if (socketFd >= 0)
-		close(socketFd);
-	socketFd = -1;
+	finish(HttpError::ConnectionLost);
+	errorDetail = std::string(stepName)
+		+ (result.state == StreamResult::State::Closed ? " closed" : " " + std::to_string(result.code));
 }

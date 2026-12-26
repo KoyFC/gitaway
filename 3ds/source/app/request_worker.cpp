@@ -1,0 +1,309 @@
+#include "request_worker.hpp"
+
+#include "network.hpp"
+
+namespace {
+
+constexpr size_t STACK_BYTES = 64 * 1024;
+constexpr s64 WAIT_NS = 1'000'000;
+constexpr s64 IDLE_WAIT_NS = 5'000'000;
+
+constexpr uint64_t LOCAL_CONNECT_TIMEOUT_MS = 5'000;
+// The server closes it after 75 seconds
+constexpr uint64_t MAX_IDLE_MS = 65'000;
+constexpr int64_t MIN_SLEEP_MS = 3'000;
+// After these errors in a row, leave Tailscale and start again from scratch
+constexpr int MAX_FAILURES = 2;
+
+uint64_t getTimeMs()
+{
+	// Unlike the clock of the console, it can't be changed. It stops while it sleeps.
+	return svcGetSystemTick() / static_cast<uint64_t>(CPU_TICKS_PER_MSEC);
+}
+
+RequestError toRequestError(Tailnet::Error error)
+{
+	switch (error)
+	{
+	case Tailnet::Error::None:
+		return RequestError::None;
+	case Tailnet::Error::Unreachable:
+		return RequestError::TailscaleUnreachable;
+	case Tailnet::Error::NotJoined:
+		return RequestError::TailscaleNotJoined;
+	case Tailnet::Error::PcNotFound:
+		return RequestError::PcNotFound;
+	case Tailnet::Error::PcTimeout:
+		return RequestError::PcTimeout;
+	case Tailnet::Error::PcRefused:
+		return RequestError::PcRefused;
+	case Tailnet::Error::Internal:
+		break;
+	}
+	return RequestError::Console;
+}
+
+} // namespace
+
+RequestWorker::RequestWorker()
+{
+	LightLock_Init(&lock);
+	s32 priority = 0x30;
+	svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
+	// Below the main thread, so that the screen never waits
+	thread = threadCreate([](void* worker) { static_cast<RequestWorker*>(worker)->run(); }, this, STACK_BYTES,
+		priority + 1, -2, false);
+}
+
+RequestWorker::~RequestWorker()
+{
+	if (!thread)
+		return;
+	isExiting = true;
+	isCancelled = true;
+	Tailnet::cancelAll();
+	threadJoin(thread, U64_MAX);
+	threadFree(thread);
+}
+
+void RequestWorker::start(const Config& config, const std::string& target, const std::string& etag)
+{
+	LightLock_Lock(&lock);
+	nextJob = {config, target, etag};
+	hasNextJob = thread != nullptr;
+	isCancelled = true;
+	isDone = false;
+	if (!thread)
+	{
+		error = RequestError::Console;
+		errorDetail = "thread";
+		isDone = true;
+	}
+	LightLock_Unlock(&lock);
+}
+
+void RequestWorker::cancel()
+{
+	LightLock_Lock(&lock);
+	nextJob = {};
+	hasNextJob = false;
+	isCancelled = true;
+	isDone = false;
+	LightLock_Unlock(&lock);
+}
+
+bool RequestWorker::isFinished()
+{
+	LightLock_Lock(&lock);
+	const bool result = isDone;
+	LightLock_Unlock(&lock);
+	return result;
+}
+
+void RequestWorker::run()
+{
+	checkSleep();
+	while (!isExiting)
+	{
+		Job job;
+		LightLock_Lock(&lock);
+		const bool hasJob = hasNextJob;
+		if (hasJob)
+		{
+			job = std::move(nextJob);
+			nextJob = {};
+			hasNextJob = false;
+			isCancelled = isExiting.load();
+		}
+		LightLock_Unlock(&lock);
+
+		if (!hasJob)
+		{
+			waitWhileIdle();
+			continue;
+		}
+
+		runJob(job);
+		LightLock_Lock(&lock);
+		// If not, nobody is waiting for it any more
+		if (!isCancelled)
+			isDone = true;
+		LightLock_Unlock(&lock);
+	}
+	request.reset();
+	disconnectAll();
+}
+
+void RequestWorker::waitWhileIdle()
+{
+	tailnet.poll();
+	if (checkSleep() || getTimeMs() - lastUseTime > MAX_IDLE_MS)
+		disconnect();
+	svcSleepThread(IDLE_WAIT_NS);
+}
+
+void RequestWorker::runJob(const Job& job)
+{
+	const uint64_t startTime = getTimeMs();
+	request.reset();
+	errorDetail.clear();
+	if (checkSleep())
+		disconnect();
+	// A connection, or a network, is only for the server that it was opened for
+	if (job.config.address != connectedConfig.address || job.config.port != connectedConfig.port
+		|| job.config.tailscaleKey != connectedConfig.tailscaleKey)
+		disconnectAll();
+	connectedConfig = job.config;
+
+	bool wasReused;
+	do
+	{
+		wasReused = getStream() != nullptr;
+		error = wasReused ? RequestError::None : connect(job.config);
+		if (error == RequestError::None && !isCancelled && !getStream())
+		{
+			error = RequestError::PcRefused;
+			errorDetail = "connect closed";
+		}
+		if (error != RequestError::None || isCancelled)
+			break;
+		if (!exchange(job))
+			break;
+		// The server, or the network, can close a connection just before it is used again
+	} while (wasReused && request.getError() == HttpError::ConnectionLost && !request.hasResponse());
+
+	lastUseTime = getTimeMs();
+	durationMs = lastUseTime - startTime;
+	if (isCancelled)
+		return;
+
+	if (error == RequestError::None && request.getError() == HttpError::Timeout && wasReused && !request.hasResponse())
+	{
+		// The connection was open from before, so it does not mean that the PC is still there
+		error = RequestError::PcTimeout;
+		errorDetail = request.getErrorDetail();
+	}
+	else if (error == RequestError::None && request.getError() != HttpError::None)
+	{
+		// Without Tailscale, the first write is what tells if it is connected
+		error = request.getError() == HttpError::ConnectionLost && !request.hasSent() ? RequestError::PcRefused
+			: RequestError::Http;
+		errorDetail = request.getErrorDetail();
+	}
+	if (error == RequestError::None)
+	{
+		failureCount = 0;
+		return;
+	}
+	if (!network::isWifiConnected())
+		error = RequestError::NoWifi;
+	disconnect();
+	if (++failureCount >= MAX_FAILURES || error == RequestError::NoWifi)
+	{
+		disconnectAll();
+		failureCount = 0;
+	}
+}
+
+RequestError RequestWorker::connect(const Config& config)
+{
+	disconnect();
+	if (!network::isWifiConnected())
+		return RequestError::NoWifi;
+	if (!network::startSockets())
+	{
+		errorDetail = "sockets";
+		return RequestError::Console;
+	}
+
+	if (isTailscaleAddress(config.address))
+	{
+		Tailnet::Error result = Tailnet::Error::None;
+		if (!tailnet.isJoined())
+		{
+			phase = Phase::Joining;
+			result = tailnet.join(config);
+		}
+		if (result == Tailnet::Error::None && !isCancelled)
+		{
+			phase = Phase::Connecting;
+			result = tailnet.connect(config);
+		}
+		errorDetail = result == Tailnet::Error::None ? "" : tailnet.getErrorDetail();
+		return toRequestError(result);
+	}
+
+	phase = Phase::Connecting;
+	localStream = std::make_unique<SocketStream>();
+	StreamResult result = {StreamResult::State::Failed, 0, 0};
+	if (localStream->start(config.address, config.port))
+	{
+		const uint64_t startTime = getTimeMs();
+		result = localStream->isConnected();
+		while (result.state == StreamResult::State::Pending && !isCancelled
+			&& getTimeMs() - startTime < LOCAL_CONNECT_TIMEOUT_MS)
+		{
+			svcSleepThread(WAIT_NS);
+			result = localStream->isConnected();
+		}
+	}
+	else
+	{
+		result.code = localStream->getError();
+	}
+	if (result.state == StreamResult::State::Done)
+		return RequestError::None;
+	localStream.reset();
+	errorDetail = result.state == StreamResult::State::Pending ? "connect" : "connect " + std::to_string(result.code);
+	return result.state == StreamResult::State::Pending ? RequestError::PcTimeout : RequestError::PcRefused;
+}
+
+bool RequestWorker::exchange(const Job& job)
+{
+	phase = Phase::Requesting;
+	// The key is only in the request, which does not exist until the server is connected
+	request.start(*getStream(), job.config, job.target, job.etag, getTimeMs());
+	while (!request.update(getTimeMs()))
+	{
+		if (isCancelled)
+		{
+			// The rest of the response would be taken as the next one
+			request.reset();
+			disconnect();
+			return false;
+		}
+		tailnet.poll();
+		svcSleepThread(WAIT_NS);
+	}
+	if (!request.canReuseStream())
+		disconnect();
+	return true;
+}
+
+// Returns true if the console was sleeping since the last call. The connections
+// are lost then, but nobody tells it.
+bool RequestWorker::checkSleep()
+{
+	const int64_t offset = static_cast<int64_t>(osGetTime()) - static_cast<int64_t>(getTimeMs());
+	const bool hasSlept = offset - sleepOffset > MIN_SLEEP_MS;
+	sleepOffset = offset;
+	return hasSlept;
+}
+
+Stream* RequestWorker::getStream()
+{
+	return localStream ? localStream.get() : tailnet.getStream();
+}
+
+void RequestWorker::disconnect()
+{
+	localStream.reset();
+	tailnet.disconnect();
+}
+
+void RequestWorker::disconnectAll()
+{
+	disconnect();
+	tailnet.leave();
+	network::stopSockets();
+}

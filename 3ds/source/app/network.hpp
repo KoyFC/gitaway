@@ -1,8 +1,10 @@
 #pragma once
 
-// The console services needed to use sockets
+// The console services needed to use the network. Except init() and exit(), only
+// the thread that makes the requests can use them.
 namespace network {
 
+// Before and after any other thread
 void init();
 void exit();
 

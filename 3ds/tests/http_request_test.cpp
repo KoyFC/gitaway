@@ -1,6 +1,8 @@
 #include "check.hpp"
 #include "http_request.hpp"
+#include "socket_stream.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <csignal>
 #include <netinet/in.h>
@@ -10,25 +12,39 @@
 
 namespace {
 
-// Listens on a free port of this PC
-struct TestServer
-{
-	TestServer()
-	{
-		fd = socket(AF_INET, SOCK_STREAM, 0);
-		sockaddr_in address = {};
-		address.sin_family = AF_INET;
-		address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-		socklen_t size = sizeof(address);
-		CHECK(bind(fd, reinterpret_cast<sockaddr*>(&address), size) == 0);
-		CHECK(listen(fd, 1) == 0);
-		CHECK(getsockname(fd, reinterpret_cast<sockaddr*>(&address), &size) == 0);
-		config = {INADDR_LOOPBACK, ntohs(address.sin_port), "secret"};
-	}
-	~TestServer() { close(fd); }
+const Config CONFIG = {0x64400001, 8420, "secret", ""};
 
-	int fd;
-	Config config;
+// Gives the response in parts, to check that it is not expected at once
+struct FakeStream : Stream
+{
+	StreamResult read(char* data, size_t size) override
+	{
+		if (isWaiting)
+		{
+			isWaiting = false;
+			return {StreamResult::State::Pending};
+		}
+		if (response.empty())
+			return end;
+		size = std::min({size, response.size(), partSize});
+		response.copy(data, size);
+		response.erase(0, size);
+		isWaiting = true;
+		return {StreamResult::State::Done, size};
+	}
+
+	StreamResult write(const char* data, size_t size) override
+	{
+		size = std::min(size, partSize);
+		sent.append(data, size);
+		return {StreamResult::State::Done, size};
+	}
+
+	std::string response;
+	std::string sent;
+	size_t partSize = SIZE_MAX;
+	bool isWaiting = false;
+	StreamResult end = {StreamResult::State::Closed};
 };
 
 void sleepMs(int ms)
@@ -36,51 +52,22 @@ void sleepMs(int ms)
 	std::this_thread::sleep_for(std::chrono::milliseconds(ms));
 }
 
-void waitUntilFinished(HttpRequest& request)
+HttpError request(HttpRequest& http, FakeStream& stream, const std::string& etag = "")
 {
+	http.start(stream, CONFIG, "/api/repos", etag, 0);
 	int updates = 0;
-	while (!request.update(0) && ++updates < 5000)
-		sleepMs(1);
-	CHECK(updates < 5000);
+	while (!http.update(0) && ++updates < 1'000'000)
+		;
+	CHECK(updates < 1'000'000);
+	return http.getError();
 }
 
-// Sends the response in two parts, to check that it is not expected at once
-HttpError request(HttpRequest& http, const std::string& response, size_t split = 0, std::string* received = nullptr)
+HttpError request(HttpRequest& http, const std::string& response, size_t partSize = SIZE_MAX)
 {
-	TestServer server;
-	std::thread thread([&] {
-		const int client = accept(server.fd, nullptr, nullptr);
-		std::string text;
-		char part[1024];
-		while (text.find("\r\n\r\n") == std::string::npos)
-		{
-			const ssize_t size = recv(client, part, sizeof(part), 0);
-			if (size <= 0)
-				break;
-			text.append(part, static_cast<size_t>(size));
-		}
-		if (received)
-			*received = text;
-
-		send(client, response.data(), split, 0);
-		if (split > 0)
-			sleepMs(20);
-		size_t sent = split;
-		while (sent < response.size())
-		{
-			const ssize_t size = send(client, response.data() + sent, response.size() - sent, 0);
-			if (size <= 0)
-				break;
-			sent += static_cast<size_t>(size);
-		}
-		close(client);
-	});
-
-	http.start(server.config, "/api/repos", 0);
-	waitUntilFinished(http);
-	const HttpError error = http.getError();
-	thread.join();
-	return error;
+	FakeStream stream;
+	stream.response = response;
+	stream.partSize = partSize;
+	return request(http, stream);
 }
 
 std::string respond(const std::string& body)
@@ -91,14 +78,15 @@ std::string respond(const std::string& body)
 void testResponses()
 {
 	HttpRequest http;
-	std::string received;
-	CHECK(request(http, respond("{}"), 0, &received) == HttpError::None);
+	FakeStream stream;
+	stream.response = respond("{}");
+	CHECK(request(http, stream) == HttpError::None);
 	CHECK(http.getStatus() == 200 && http.getBody() == "{}");
-	CHECK(received.starts_with("GET /api/repos HTTP/1.1\r\nHost: 127.0.0.1:"));
-	CHECK(received.find("\r\nAuthorization: Bearer secret\r\n") != std::string::npos);
+	CHECK(stream.sent == "GET /api/repos HTTP/1.1\r\nHost: 100.64.0.1:8420\r\nAuthorization: Bearer secret\r\n"
+		"Accept: application/json\r\n\r\n");
 
-	for (size_t split = 1; split < respond("{}").size(); split++)
-		CHECK(request(http, respond("{}"), split) == HttpError::None && http.getBody() == "{}");
+	for (size_t partSize = 1; partSize < respond("{}").size(); partSize++)
+		CHECK(request(http, respond("{}"), partSize) == HttpError::None && http.getBody() == "{}");
 
 	CHECK(request(http, "HTTP/1.1 401 Unauthorized\r\ncontent-length:  3 \r\n\r\nabc") == HttpError::None);
 	CHECK(http.getStatus() == 401 && http.getBody() == "abc");
@@ -123,32 +111,110 @@ void testBadResponses()
 	CHECK(request(http, "") == HttpError::ConnectionLost);
 }
 
-void testConnection()
+void testReuse()
 {
 	HttpRequest http;
-	Config closedPort;
-	{
-		TestServer server;
-		closedPort = server.config;
-	}
-	http.start(closedPort, "/", 0);
-	waitUntilFinished(http);
-	CHECK(http.getError() == HttpError::CannotConnect && !http.getErrorDetail().empty());
+	FakeStream stream;
+	stream.response = "HTTP/1.1 200 OK\r\nETag: W/\"2-abc\"\r\nContent-Length: 2\r\n\r\n{}";
+	CHECK(request(http, stream) == HttpError::None && http.canReuseStream());
+	CHECK(http.getEtag() == "W/\"2-abc\"");
 
-	// It accepts the connection but never answers
-	TestServer server;
-	http.start(server.config, "/", 1000);
-	CHECK(!http.update(1000));
-	sleepMs(20);
+	// The length is the one of the content, which is not sent
+	stream.sent.clear();
+	stream.response = "HTTP/1.1 304 Not Modified\r\nContent-Length: 2\r\n\r\n";
+	CHECK(request(http, stream, "W/\"2-abc\"") == HttpError::None && http.canReuseStream());
+	CHECK(http.getStatus() == 304 && http.getBody().empty());
+	CHECK(stream.sent.find("\r\nIf-None-Match: W/\"2-abc\"\r\n") != std::string::npos);
+
+	CHECK(request(http, "HTTP/1.1 304 Not Modified\r\n\r\n") == HttpError::None && http.canReuseStream());
+	CHECK(request(http, "HTTP/1.1 200 OK\r\nConnection: Close\r\nContent-Length: 0\r\n\r\n") == HttpError::None);
+	CHECK(!http.canReuseStream());
+	CHECK(request(http, "HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n") == HttpError::None && !http.canReuseStream());
+	CHECK(request(http, respond("{}") + "HTTP") == HttpError::None && !http.canReuseStream());
+	CHECK(request(http, "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n{}") == HttpError::ConnectionLost);
+	CHECK(!http.canReuseStream() && http.hasResponse());
+
+	// It could not be sent back
+	CHECK(request(http, "HTTP/1.1 200 OK\r\nETag: a\nX: b\r\nContent-Length: 0\r\n\r\n") == HttpError::None);
+	CHECK(http.getEtag().empty());
+}
+
+void testTimeouts()
+{
+	HttpRequest http;
+	FakeStream stream;
+	stream.end = {StreamResult::State::Pending};
+	http.start(stream, CONFIG, "/", "", 1000);
 	CHECK(!http.update(1000));
 	CHECK(!http.update(30'999));
 	CHECK(http.update(31'000));
-	CHECK(http.getError() == HttpError::Timeout);
+	CHECK(http.getError() == HttpError::Timeout && !http.hasResponse());
+
+	// While it advances, there is no limit
+	stream.response = respond(std::string(100, 'x'));
+	stream.partSize = 1;
+	uint64_t now = 0;
+	http.start(stream, CONFIG, "/", "", now);
+	while (!http.update(now))
+		now += 5000;
+	CHECK(http.getError() == HttpError::None && now > 60'000);
+
+	stream.response = "HTTP/1.1";
+	stream.partSize = SIZE_MAX;
+	stream.isWaiting = false;
+	http.start(stream, CONFIG, "/", "", 0);
+	http.update(0);
+	CHECK(!http.update(14'999));
+	CHECK(http.update(15'000) && http.getError() == HttpError::Timeout);
 
 	// Cancelled halfway
-	http.start(server.config, "/", 0);
+	http.start(stream, CONFIG, "/", "", 0);
 	http.reset();
 	CHECK(!http.update(0));
+}
+
+StreamResult waitUntilConnected(SocketStream& stream)
+{
+	StreamResult result = stream.isConnected();
+	for (int i = 0; i < 1000 && result.state == StreamResult::State::Pending; i++)
+	{
+		sleepMs(1);
+		result = stream.isConnected();
+	}
+	return result;
+}
+
+void testSocketStream()
+{
+	const int server = socket(AF_INET, SOCK_STREAM, 0);
+	sockaddr_in address = {};
+	address.sin_family = AF_INET;
+	address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	socklen_t size = sizeof(address);
+	CHECK(bind(server, reinterpret_cast<sockaddr*>(&address), size) == 0 && listen(server, 1) == 0);
+	CHECK(getsockname(server, reinterpret_cast<sockaddr*>(&address), &size) == 0);
+	const uint16_t port = ntohs(address.sin_port);
+	{
+		SocketStream stream;
+		CHECK(stream.start(INADDR_LOOPBACK, port));
+		CHECK(waitUntilConnected(stream).state == StreamResult::State::Done);
+		const int client = accept(server, nullptr, nullptr);
+		char data[4] = {};
+		CHECK(stream.read(data, 4).state == StreamResult::State::Pending);
+		CHECK(stream.write("abc", 3).bytes == 3 && recv(client, data, 4, 0) == 3 && data[2] == 'c');
+		CHECK(send(client, "de", 2, 0) == 2);
+		sleepMs(20);
+		CHECK(stream.read(data, 4).bytes == 2 && data[0] == 'd');
+		close(client);
+		sleepMs(20);
+		CHECK(stream.read(data, 4).state == StreamResult::State::Closed);
+	}
+	close(server);
+
+	SocketStream refused;
+	CHECK(!refused.start(INADDR_LOOPBACK, port)
+		|| (waitUntilConnected(refused).state == StreamResult::State::Done
+			&& refused.write("a", 1).state == StreamResult::State::Failed));
 }
 
 } // namespace
@@ -158,5 +224,7 @@ void testHttpRequest()
 	signal(SIGPIPE, SIG_IGN);
 	testResponses();
 	testBadResponses();
-	testConnection();
+	testReuse();
+	testTimeouts();
+	testSocketStream();
 }
