@@ -1,19 +1,23 @@
 import type { Express } from "express";
 import type { DeviceAuthenticator } from "#contexts/devices/application/device.authenticator.js";
+import type { RepoController } from "#contexts/repos/application/repo.controller.js";
 import { requireDevice } from "#middlewares/auth.middleware.js";
 import { errorMiddleware } from "#middlewares/error.middleware.js";
 import { healthRoutes } from "#routes/health.routes.js";
+import { repoRoutes } from "#routes/repo.routes.js";
 import { HttpError } from "#utils/http-error.js";
 
 type Dependencies = {
   authenticator: DeviceAuthenticator;
+  repoController: RepoController;
 };
 
-export function createApp(app: Express, { authenticator }: Dependencies) {
+export function createApp(app: Express, { authenticator, repoController }: Dependencies) {
   app.use("/api/health", healthRoutes());
 
   // Everything below needs a device key, unknown routes included
   app.use(requireDevice(authenticator));
+  app.use("/api", repoRoutes(repoController));
 
   // Without this, Express answers unknown routes with HTML
   app.use(() => {

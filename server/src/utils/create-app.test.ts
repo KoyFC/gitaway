@@ -1,29 +1,10 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
-import type { AddressInfo } from "node:net";
-import { after, before, test } from "node:test";
-import express from "express";
-import { DeviceAuthenticator } from "#contexts/devices/application/device.authenticator.js";
-import { generateDeviceKey, hashDeviceKey } from "#contexts/devices/application/device-key.js";
-import { createApp } from "#utils/create-app.js";
+import { after, test } from "node:test";
+import { hashDeviceKey } from "#contexts/devices/application/device-key.js";
+import { startTestServer } from "#utils/test-server.js";
 
-const key = generateDeviceKey();
-const authenticator = new DeviceAuthenticator([
-  { name: "other", keyHash: hashDeviceKey(generateDeviceKey()) },
-  { name: "3ds", keyHash: hashDeviceKey(key) },
-]);
-const server = createApp(express(), { authenticator }).listen(0, "127.0.0.1");
-let baseUrl: string;
-
-before(async () => {
-  if (!server.listening) {
-    await once(server, "listening");
-  }
-  const { port } = server.address() as AddressInfo;
-  baseUrl = `http://127.0.0.1:${port}`;
-});
-
-after(() => server.close());
+const { baseUrl, key, get, close } = await startTestServer([]);
+after(() => close());
 
 test("GET /api/health returns ok without a key", async () => {
   const res = await fetch(`${baseUrl}/api/health`);
@@ -33,10 +14,7 @@ test("GET /api/health returns ok without a key", async () => {
 });
 
 test("unknown routes return a JSON 404", async () => {
-  const res = await fetch(`${baseUrl}/api/unknown`, { headers: { Authorization: `Bearer ${key}` } });
-
-  assert.equal(res.status, 404);
-  assert.deepEqual(await res.json(), { message: "Route not found" });
+  assert.deepEqual(await get("/api/unknown"), { status: 404, body: { message: "Route not found" } });
 });
 
 test("everything but health needs a key, unknown routes included", async () => {

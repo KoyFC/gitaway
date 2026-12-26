@@ -1,5 +1,10 @@
 import express from "express";
 import { DeviceAuthenticator } from "#contexts/devices/application/device.authenticator.js";
+import { RepoController } from "#contexts/repos/application/repo.controller.js";
+import { RepoService } from "#contexts/repos/application/repo.service.js";
+import { GitClient } from "#contexts/repos/infrastructure/git.client.js";
+import { GitRunner } from "#contexts/repos/infrastructure/git-runner.js";
+import { RepoLocationFilesystemRepository } from "#contexts/repos/infrastructure/repo-location.filesystem.repository.js";
 import { getConfigPath, loadServerConfig } from "#utils/config.js";
 import { createApp } from "#utils/create-app.js";
 
@@ -18,7 +23,11 @@ const app = express();
 
 const authenticator = new DeviceAuthenticator(config.devices);
 
-createApp(app, { authenticator });
+const locationRepository = new RepoLocationFilesystemRepository(config.roots);
+const repoService = new RepoService(locationRepository, new GitClient(new GitRunner()));
+const repoController = new RepoController(repoService);
+
+createApp(app, { authenticator, repoController });
 
 app.listen(port, host, (error) => {
   // Express 5 also calls this when listening fails
