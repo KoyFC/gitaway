@@ -6,6 +6,7 @@ import {
   RepoNotFoundError,
   UnsupportedFileNameError,
 } from "#contexts/repos/domain/repo.errors.js";
+import { getDevice } from "#middlewares/auth.middleware.js";
 import { HttpError } from "#utils/http-error.js";
 
 const REPO_ID_REGEX = /^[0-9a-f]{12}$/;
@@ -14,7 +15,8 @@ export class RepoController {
   constructor(private repoService: RepoService) {}
 
   async findAll(_req: Request, res: Response) {
-    res.json(await this.repoService.findAll());
+    const canWrite = getDevice(res).write === true;
+    res.json({ ...(await this.repoService.findAll()), canWrite });
   }
 
   async getStatus(req: Request, res: Response) {

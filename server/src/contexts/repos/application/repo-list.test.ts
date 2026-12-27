@@ -48,6 +48,18 @@ test("GET /api/repos lists the repos inside the roots and nothing else", async (
   assert.ok(!JSON.stringify(body).includes(temp.path));
 });
 
+test("GET /api/repos tells whether the device can write", async () => {
+  // Without "write" in its config, a device can only read
+  assert.equal((await get("/api/repos")).body.canWrite, false);
+
+  const writer = await startTestServer([root], undefined, { write: true });
+  try {
+    assert.equal((await writer.get("/api/repos")).body.canWrite, true);
+  } finally {
+    writer.close();
+  }
+});
+
 test("ids stay the same after a restart", async () => {
   const restarted = await startTestServer([root]);
   try {

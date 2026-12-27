@@ -32,6 +32,18 @@ test("invalid configs are rejected", () => {
   assert.throws(() => parseConfig('{"roots":[],"devices":[{"name":"3ds","keyHash":"plain-key"}]}'), /keyHash/);
 });
 
+test("write is optional, but it must be true or false", () => {
+  const device = { name: "3ds", keyHash: "a".repeat(64) };
+  const parse = (extra: object) => parseConfig(JSON.stringify({ roots: [], devices: [{ ...device, ...extra }] }));
+
+  assert.equal(parse({}).devices[0]?.write, undefined);
+  assert.equal(parse({ write: true }).devices[0]?.write, true);
+  assert.equal(parse({ write: false }).devices[0]?.write, false);
+  for (const write of ["true", 1, null]) {
+    assert.throws(() => parse({ write }), /keyHash.*"write"/, String(write));
+  }
+});
+
 test("the server needs at least one root, and it must be a folder", () => {
   const path = join(dir, "roots.json");
 

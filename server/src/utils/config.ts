@@ -32,7 +32,7 @@ export function parseConfig(text: string): Config {
     throw new Error("roots must be a list of absolute paths");
   }
   if (!Array.isArray(devices) || !devices.every(isDevice)) {
-    throw new Error("devices must be a list of { name, keyHash } objects");
+    throw new Error('devices must be a list of { name, keyHash } objects, with an optional "write" that is true or false');
   }
 
   return { roots, devices };
@@ -83,7 +83,8 @@ function isDevice(value: unknown): value is Device {
   if (typeof value !== "object" || value === null) {
     return false;
   }
-  const { name, keyHash } = value as Record<string, unknown>;
+  const { name, keyHash, write } = value as Record<string, unknown>;
 
-  return typeof name === "string" && name !== "" && typeof keyHash === "string" && KEY_HASH_REGEX.test(keyHash);
+  return typeof name === "string" && name !== "" && typeof keyHash === "string" && KEY_HASH_REGEX.test(keyHash)
+    && (write === undefined || typeof write === "boolean");
 }

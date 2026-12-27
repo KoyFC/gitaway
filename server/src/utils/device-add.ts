@@ -23,6 +23,7 @@ try {
 
   console.log(`Device ${name} added to ${path}`);
   console.log(`Key (it won't be shown again): ${key}`);
+  console.log('It can only read. To let it commit, add "write": true to it in that file');
   if (config.roots.length === 0) {
     console.log("Now add the folders with your repos to roots in that file");
   }

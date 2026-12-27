@@ -23,7 +23,9 @@ export function errorMiddleware(err: unknown, _req: Request, res: Response, _nex
 
   if (status !== null) {
     const message = err instanceof Error ? err.message : "Bad request";
-    res.status(status).json({ message });
+    // Only ours: the codes of other errors mean nothing to the client
+    const code = err instanceof HttpError ? err.code : undefined;
+    res.status(status).json({ message, ...(code !== undefined && { code }) });
     return;
   }
 

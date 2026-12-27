@@ -14,11 +14,11 @@ import { createServer } from "#utils/create-server.js";
 export type TestResponse = { status: number; body: any };
 
 // The whole API on a free port, with one device
-export async function startTestServer(roots: string[], gitRunner = new GitRunner()) {
+export async function startTestServer(roots: string[], gitRunner = new GitRunner(), { write = false } = {}) {
   const key = generateDeviceKey();
   const authenticator = new DeviceAuthenticator([
     { name: "other", keyHash: hashDeviceKey(generateDeviceKey()) },
-    { name: "3ds", keyHash: hashDeviceKey(key) },
+    { name: "3ds", keyHash: hashDeviceKey(key), ...(write && { write }) },
   ]);
   const repoService = new RepoService(new RepoLocationFilesystemRepository(roots), new GitClient(gitRunner));
   const repoController = new RepoController(repoService);
@@ -34,10 +34,19 @@ export async function startTestServer(roots: string[], gitRunner = new GitRunner
     return { status: res.status, body: await res.json() };
   }
 
+  async function post(path: string, body: unknown): Promise<TestResponse> {
+    const res = await fetch(`${baseUrl}${path}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.json() };
+  }
+
   function close(): void {
     server.close();
     server.closeAllConnections();
   }
 
-  return { baseUrl, key, get, close };
+  return { baseUrl, key, get, post, close };
 }

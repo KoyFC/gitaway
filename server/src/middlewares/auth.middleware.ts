@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import type { DeviceAuthenticator } from "#contexts/devices/application/device.authenticator.js";
 import { FailedAttemptLimiter } from "#contexts/devices/application/failed-attempt.limiter.js";
+import type { Device } from "#contexts/devices/domain/device.entity.js";
 import { InvalidKeyError } from "#contexts/devices/domain/device.errors.js";
 import { getClientAddress } from "#utils/client-address.js";
 import { HttpError } from "#utils/http-error.js";
@@ -27,7 +28,7 @@ export function requireDevice(authenticator: DeviceAuthenticator, limiter = new 
     }
 
     try {
-      authenticator.authenticate(key);
+      res.locals.device = authenticator.authenticate(key);
     } catch (error) {
       if (error instanceof InvalidKeyError) {
         reject(req, res, error.message);
@@ -37,4 +38,16 @@ export function requireDevice(authenticator: DeviceAuthenticator, limiter = new 
 
     next();
   };
+}
+
+// The device that requireDevice accepted
+export function getDevice(res: Response): Device {
+  return res.locals.device as Device;
+}
+
+export function requireWrite(_req: Request, res: Response, next: NextFunction) {
+  if (getDevice(res).write !== true) {
+    throw new HttpError(403, "This device can only read. The README explains how to let it write", "read-only");
+  }
+  next();
 }
