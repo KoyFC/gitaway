@@ -1,9 +1,13 @@
 #include "config.hpp"
 
+#include "utf8.hpp"
+
 namespace {
 
 constexpr uint16_t DEFAULT_PORT = 8420;
 constexpr size_t MAX_KEY_LENGTH = 128;
+constexpr size_t MAX_NAME_CHARACTERS = 32;
+constexpr char DEFAULT_NAME[] = "PC";
 
 std::string_view trim(std::string_view text)
 {
@@ -30,7 +34,7 @@ bool parseNumber(std::string_view text, uint32_t max, uint32_t& out)
 	return out <= max;
 }
 
-bool parseServer(std::string_view text, Config& out)
+bool parseServer(std::string_view text, Computer& out)
 {
 	uint32_t port = DEFAULT_PORT;
 	const size_t colon = text.find(':');
@@ -77,6 +81,78 @@ bool isPrivateAddress(uint32_t address)
 	return address >> 24 == 10 || address >> 20 == 0xAC1 || address >> 16 == 0xC0A8;
 }
 
+// It is shown on screen, so it has to be text that can be drawn
+bool isValidName(std::string_view name)
+{
+	const char* p = name.data();
+	const char* end = p + name.size();
+	size_t characters = 0;
+	while (p < end)
+	{
+		const char* start = p;
+		const uint32_t character = decodeUtf8(p, end);
+		// Invalid bytes are read as this one, which can also be written
+		if (character == REPLACEMENT_CHARACTER && std::string_view(start, static_cast<size_t>(p - start)) != "\xEF\xBF\xBD")
+			return false;
+		if (character < 0x20 || (character >= 0x7F && character < 0xA0))
+			return false;
+		characters++;
+	}
+	return characters > 0 && characters <= MAX_NAME_CHARACTERS;
+}
+
+// The lines of one computer
+struct Block
+{
+	Computer computer;
+	bool hasServer = false;
+	bool hasKey = false;
+	bool hasAllowHttp = false;
+	bool isHttpAllowed = false;
+};
+
+// What is wrong with a computer once all its lines have been read
+const char* checkBlock(const Block& block)
+{
+	if (!block.hasServer)
+		return "\"server\" is missing.";
+	if (!block.hasKey)
+		return "\"key\" is missing.";
+	if (!isTailscaleAddress(block.computer.address))
+	{
+		if (!isPrivateAddress(block.computer.address))
+			return "\"server\" must be the Tailscale address of the PC, which starts with 100.";
+		if (!block.isHttpAllowed)
+			return "\"server\" is not a Tailscale address, so anyone in the same network could read the key. "
+				"Use the Tailscale one, or add allow_http=yes to accept it.";
+	}
+	return nullptr;
+}
+
+// number is the position of the block in the file, from 1, or 0 if there are none
+std::string describeProblem(size_t number, const std::string& problem)
+{
+	return number == 0 ? problem : "Computer " + std::to_string(number) + ": " + problem;
+}
+
+// Checks the last block and adds its computer
+std::optional<std::string> addComputer(const Block& block, size_t number, Config& out)
+{
+	if (const char* problem = checkBlock(block))
+		return describeProblem(number, problem);
+	for (size_t i = 0; i < out.computers.size(); i++)
+	{
+		const std::string other = std::to_string(i + 1) + ".";
+		if (out.computers[i].name == block.computer.name)
+			return describeProblem(number, "it has the same name as computer " + other);
+		// One of them would receive the key of the other
+		if (out.computers[i].key == block.computer.key)
+			return describeProblem(number, "it has the same key as computer " + other);
+	}
+	out.computers.push_back(block.computer);
+	return std::nullopt;
+}
+
 } // namespace
 
 bool isTailscaleAddress(uint32_t address)
@@ -93,16 +169,18 @@ std::string formatAddress(uint32_t address)
 	return text;
 }
 
-const char* parseConfig(std::string_view text, Config& out)
+std::optional<std::string> parseConfig(std::string_view text, Config& out)
 {
 	out = {};
-	bool hasServer = false;
-	bool hasKey = false;
-	bool isHttpAllowed = false;
-
 	// Some Windows editors add this invisible mark at the start
 	if (text.starts_with("\xEF\xBB\xBF"))
 		text.remove_prefix(3);
+
+	Block block;
+	// 0 until the first "computer=" line
+	size_t number = 0;
+	// The lines of a computer that are before the first block
+	bool hasLooseLines = false;
 
 	while (!text.empty())
 	{
@@ -114,48 +192,66 @@ const char* parseConfig(std::string_view text, Config& out)
 
 		const size_t equals = line.find('=');
 		if (equals == std::string_view::npos)
-			return "Every line must be name=value.";
+			return describeProblem(number, "Every line must be name=value.");
 		const std::string_view name = trim(line.substr(0, equals));
 		const std::string_view value = trim(line.substr(equals + 1));
 
+		if (name == "computer")
+		{
+			if (number == 0 && hasLooseLines)
+				return "With \"computer\" lines, \"server\", \"key\" and \"allow_http\" go below one of them.";
+			if (number > 0)
+				if (std::optional<std::string> problem = addComputer(block, number, out))
+					return problem;
+			if (number == Config::MAX_COMPUTERS)
+				return "There can be up to 8 computers.";
+			block = {};
+			number++;
+			if (!isValidName(value))
+				return describeProblem(number, "the name must have 1 to 32 characters, without control characters.");
+			block.computer.name = value;
+			continue;
+		}
+
+		// In a block, a second line of one is more likely a missing "computer" line
+		const bool isRepeated = (name == "server" && block.hasServer) || (name == "key" && block.hasKey)
+			|| (name == "allow_http" && block.hasAllowHttp);
+		if (number > 0 && isRepeated)
+			return describeProblem(number, "\"" + std::string(name) + "\" is twice. Is a \"computer\" line missing?");
+
 		if (name == "server")
 		{
-			if (!parseServer(value, out))
-				return "\"server\" must be an IPv4 address, with an optional port.";
-			hasServer = true;
+			if (!parseServer(value, block.computer))
+				return describeProblem(number, "\"server\" must be an IPv4 address, with an optional port.");
+			block.hasServer = true;
 		}
 		else if (name == "key")
 		{
 			if (!isValidKey(value))
-				return "\"key\" is not a valid device key.";
-			out.key = value;
-			hasKey = true;
+				return describeProblem(number, "\"key\" is not a valid device key.");
+			block.computer.key = value;
+			block.hasKey = true;
 		}
 		else if (name == "tailscale_key")
 		{
 			if (!isValidKey(value))
-				return "\"tailscale_key\" is not a valid auth key.";
+				return describeProblem(number, "\"tailscale_key\" is not a valid auth key.");
 			out.tailscaleKey = value;
+			continue;
 		}
 		else if (name == "allow_http")
 		{
 			if (value != "yes" && value != "no")
-				return "\"allow_http\" must be yes or no.";
-			isHttpAllowed = value == "yes";
+				return describeProblem(number, "\"allow_http\" must be yes or no.");
+			block.hasAllowHttp = true;
+			block.isHttpAllowed = value == "yes";
 		}
+		else
+			continue;
+		hasLooseLines = hasLooseLines || number == 0;
 	}
 
-	if (!hasServer)
-		return "\"server\" is missing.";
-	if (!hasKey)
-		return "\"key\" is missing.";
-	if (!isTailscaleAddress(out.address))
-	{
-		if (!isPrivateAddress(out.address))
-			return "\"server\" must be the Tailscale address of the PC, which starts with 100.";
-		if (!isHttpAllowed)
-			return "\"server\" is not a Tailscale address, so anyone in the same network could read the key. "
-				"Use the Tailscale one, or add allow_http=yes to accept it.";
-	}
-	return nullptr;
+	if (number == 0)
+		block.computer.name = DEFAULT_NAME;
+	return addComputer(block, number, out);
 }

@@ -38,7 +38,7 @@ public:
 	// the status is 304 when the content is still the same.
 	// now is in milliseconds, from any clock that never goes back.
 	// With a body, which is JSON, the etag is not used.
-	void start(Stream& stream, const Config& config, const std::string& target, const std::string& etag, uint64_t now,
+	void start(Stream& stream, const Computer& computer, const std::string& target, const std::string& etag, uint64_t now,
 		const std::string& body = "");
 	// Returns true when it has finished, well or not
 	bool update(uint64_t now);

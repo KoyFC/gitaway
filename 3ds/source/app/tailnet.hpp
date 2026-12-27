@@ -36,8 +36,8 @@ public:
 
 	// These two wait until they end, which can take seconds. The step and the code
 	// of the last error are in getErrorDetail().
-	Error join(const Config& config);
-	Error connect(const Config& config);
+	Error join(const Computer& computer, const std::string& authKey);
+	Error connect(const Computer& computer);
 	void leave();
 
 	bool isJoined() const { return network != nullptr; }

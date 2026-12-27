@@ -1,15 +1,29 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
-struct Config
+// A PC with gitaway, and how to reach it
+struct Computer
 {
+	std::string name;
 	// IPv4 address, with the first number in the highest byte
 	uint32_t address = 0;
 	uint16_t port = 0;
+	// Only ever sent to this computer
 	std::string key;
+};
+
+struct Config
+{
+	static constexpr size_t MAX_COMPUTERS = 8;
+
+	// In the order of the file
+	std::vector<Computer> computers;
 	// To join the Tailscale network the first time. Empty if it is not in the file.
 	std::string tailscaleKey;
 };
@@ -20,6 +34,8 @@ bool isTailscaleAddress(uint32_t address);
 std::string formatAddress(uint32_t address);
 
 // Reads "name=value" lines. Empty lines and the ones that start with "#" are ignored.
-// Returns null, or what is wrong. It never includes the values, because it is
-// shown on screen.
-const char* parseConfig(std::string_view text, Config& out);
+// Each "computer=" line starts the block of one computer. A file without them has
+// only one, named "PC".
+// Returns what is wrong, if anything, and then out is not usable. It never includes
+// the values, because it is shown on screen.
+std::optional<std::string> parseConfig(std::string_view text, Config& out);

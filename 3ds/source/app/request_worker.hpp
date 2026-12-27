@@ -51,7 +51,9 @@ public:
 
 	// Replaces the previous request, even if it has not finished. With a body it is
 	// a POST, which uses a new connection and is never sent twice.
-	void start(const Config& config, const std::string& target, const std::string& etag, const std::string& body = "");
+	// authKey is to join Tailscale the first time, and can be empty.
+	void start(const Computer& computer, const std::string& authKey, const std::string& target, const std::string& etag,
+		const std::string& body = "");
 	// Discards the request and its response
 	void cancel();
 	bool isFinished();
@@ -72,7 +74,8 @@ public:
 private:
 	struct Job
 	{
-		Config config;
+		Computer computer;
+		std::string authKey;
 		std::string target;
 		std::string etag;
 		std::string body;
@@ -81,7 +84,7 @@ private:
 	void run();
 	void runJob(const Job& job);
 	void waitWhileIdle();
-	RequestError connect(const Config& config);
+	RequestError connect(const Computer& computer, const std::string& authKey);
 	// Returns false, without marking it, if it was cancelled
 	bool markSending();
 	// Returns false if it was cancelled
@@ -112,7 +115,8 @@ private:
 
 	Tailnet tailnet;
 	std::unique_ptr<SocketStream> localStream;
-	Config connectedConfig;
+	Computer connected;
+	std::string connectedAuthKey;
 	uint64_t lastUseTime = 0;
 	int failureCount = 0;
 	// Clock of the console minus the time that it has been awake

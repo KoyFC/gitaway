@@ -131,7 +131,7 @@ StreamResult Tailnet::TunnelStream::write(const char* data, size_t size)
 	return {StreamResult::State::Failed, 0, static_cast<int>(sent)};
 }
 
-Tailnet::Error Tailnet::join(const Config& config)
+Tailnet::Error Tailnet::join(const Computer& computer, const std::string& authKey)
 {
 	// The clock of the console can be wrong, but Tailscale tells the time
 	mbedtls_platform_set_time(ts3ds_time);
@@ -139,10 +139,10 @@ Tailnet::Error Tailnet::join(const Config& config)
 	if (cryptoStatus != PSA_SUCCESS)
 		return fail(Error::Internal, "crypto", static_cast<int>(cryptoStatus));
 
-	const std::string target = formatAddress(config.address);
+	const std::string target = formatAddress(computer.address);
 	ts3ds_config options;
 	ts3ds_config_init(&options);
-	options.auth_key = config.tailscaleKey.empty() ? nullptr : config.tailscaleKey.c_str();
+	options.auth_key = authKey.empty() ? nullptr : authKey.c_str();
 	options.hostname = DEVICE_NAME;
 	options.state_path = STATE_PATH;
 	options.connect_timeout_ms = CONNECT_TIMEOUT_MS;
@@ -168,10 +168,10 @@ Tailnet::Error Tailnet::join(const Config& config)
 	}
 }
 
-Tailnet::Error Tailnet::connect(const Config& config)
+Tailnet::Error Tailnet::connect(const Computer& computer)
 {
 	disconnect();
-	const int result = ts3ds_dial_tcp(network, formatAddress(config.address).c_str(), config.port, &stream.connection);
+	const int result = ts3ds_dial_tcp(network, formatAddress(computer.address).c_str(), computer.port, &stream.connection);
 	if (result == TS3DS_OK)
 		return Error::None;
 	stream.connection = nullptr;

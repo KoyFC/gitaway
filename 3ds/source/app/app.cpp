@@ -265,7 +265,7 @@ void App::load()
 	// Only here, so that a repo from one server is never asked to another one
 	if (screen == Screen::Repos && !readConfig())
 		return;
-	request.start(config, getTarget(), "");
+	send(getTarget(), "");
 }
 
 void App::finishLoad()
@@ -298,7 +298,7 @@ void App::finishLoad()
 void App::startRefresh()
 {
 	task = Task::Refresh;
-	request.start(config, getTarget(), etag);
+	send(getTarget(), etag);
 }
 
 void App::finishRefresh()
@@ -339,7 +339,7 @@ PreviewKey App::getPreviewKey() const
 void App::startPreview()
 {
 	task = Task::Preview;
-	request.start(config, preview.start(), "");
+	send(preview.start(), "");
 }
 
 // Nothing of the list changes, whatever happens
@@ -451,7 +451,7 @@ std::string App::getRequestErrorMessage()
 	const RequestError error = request.getError();
 	const std::string& detail = request.getErrorDetail();
 	const char* message = error == RequestError::Http ? getHttpErrorMessage(request.getHttpError())
-		: getConnectionErrorMessage(error, isTailscaleAddress(config.address));
+		: getConnectionErrorMessage(error, isTailscaleAddress(computer.address));
 	return std::string(message) + (detail.empty() || error == RequestError::NoWifi ? "" : " (" + detail + ")");
 }
 
@@ -568,10 +568,22 @@ bool App::readConfig()
 	const size_t size = fread(text, 1, sizeof(text), file);
 	fclose(file);
 
-	const char* problem = size == sizeof(text) ? "It is too big." : parseConfig({text, size}, config);
+	Config newConfig;
+	const std::optional<std::string> problem = size == sizeof(text) ? "It is too big."
+		: parseConfig({text, size}, newConfig);
 	if (problem)
-		fail(std::string("There is a mistake in /3ds/gitaway/config.txt. ") + problem);
-	return !problem;
+	{
+		fail("There is a mistake in /3ds/gitaway/config.txt. " + *problem);
+		return false;
+	}
+	config = std::move(newConfig);
+	computer = config.computers.front();
+	return true;
+}
+
+void App::send(const std::string& target, const std::string& etag, const std::string& body)
+{
+	request.start(computer, config.tailscaleKey, target, etag, body);
 }
 
 std::string App::getTarget() const

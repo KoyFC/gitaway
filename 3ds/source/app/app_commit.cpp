@@ -105,7 +105,7 @@ void App::sendCommit()
 	// A commit never waits for anything
 	stopRequest();
 	state = State::Writing;
-	request.start(config, COMMIT_POST_TARGET, "",
+	send(COMMIT_POST_TARGET, "",
 		commitBody(pending.repoId, pending.snapshot, pending.versions, getDraft(), operation));
 }
 
@@ -135,7 +135,7 @@ void App::startCheck()
 {
 	stopRequest();
 	state = State::Checking;
-	request.start(config, CANCEL_TARGET, "", cancelBody(pending.repoId, unresolvedCommits[pending.repoId]));
+	send(CANCEL_TARGET, "", cancelBody(pending.repoId, unresolvedCommits[pending.repoId]));
 	gate.lock();
 }
 

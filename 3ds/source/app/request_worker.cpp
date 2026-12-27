@@ -79,11 +79,11 @@ RequestWorker::~RequestWorker()
 	threadFree(thread);
 }
 
-void RequestWorker::start(const Config& config, const std::string& target, const std::string& etag,
-	const std::string& body)
+void RequestWorker::start(const Computer& computer, const std::string& authKey, const std::string& target,
+	const std::string& etag, const std::string& body)
 {
 	LightLock_Lock(&lock);
-	nextJob = {config, target, etag, body};
+	nextJob = {computer, authKey, target, etag, body};
 	isSent = false;
 	hasNextJob = thread != nullptr;
 	isCancelled = true;
@@ -184,10 +184,11 @@ void RequestWorker::runJob(const Job& job)
 	if (checkSleep())
 		disconnect();
 	// A connection, or a network, is only for the server that it was opened for
-	if (job.config.address != connectedConfig.address || job.config.port != connectedConfig.port
-		|| job.config.tailscaleKey != connectedConfig.tailscaleKey)
+	if (job.computer.address != connected.address || job.computer.port != connected.port
+		|| job.authKey != connectedAuthKey)
 		disconnectAll();
-	connectedConfig = job.config;
+	connected = job.computer;
+	connectedAuthKey = job.authKey;
 	// A write never uses a connection that may be closed
 	if (!job.body.empty())
 		disconnect();
@@ -196,7 +197,7 @@ void RequestWorker::runJob(const Job& job)
 	do
 	{
 		wasReused = getStream() != nullptr;
-		error = wasReused ? RequestError::None : connect(job.config);
+		error = wasReused ? RequestError::None : connect(job.computer, job.authKey);
 		if (error == RequestError::None && !isCancelled && !getStream())
 		{
 			error = RequestError::PcRefused;
@@ -242,7 +243,7 @@ void RequestWorker::runJob(const Job& job)
 	}
 }
 
-RequestError RequestWorker::connect(const Config& config)
+RequestError RequestWorker::connect(const Computer& computer, const std::string& authKey)
 {
 	disconnect();
 	if (!network::isWifiConnected())
@@ -253,18 +254,18 @@ RequestError RequestWorker::connect(const Config& config)
 		return RequestError::Console;
 	}
 
-	if (isTailscaleAddress(config.address))
+	if (isTailscaleAddress(computer.address))
 	{
 		Tailnet::Error result = Tailnet::Error::None;
 		if (!tailnet.isJoined())
 		{
 			phase = Phase::Joining;
-			result = tailnet.join(config);
+			result = tailnet.join(computer, authKey);
 		}
 		if (result == Tailnet::Error::None && !isCancelled)
 		{
 			phase = Phase::Connecting;
-			result = tailnet.connect(config);
+			result = tailnet.connect(computer);
 		}
 		errorDetail = result == Tailnet::Error::None ? "" : tailnet.getErrorDetail();
 		return toRequestError(result);
@@ -273,7 +274,7 @@ RequestError RequestWorker::connect(const Config& config)
 	phase = Phase::Connecting;
 	localStream = std::make_unique<SocketStream>();
 	StreamResult result = {StreamResult::State::Failed, 0, 0};
-	if (localStream->start(config.address, config.port))
+	if (localStream->start(computer.address, computer.port))
 	{
 		const uint64_t startTime = getTimeMs();
 		result = localStream->isConnected();
@@ -302,7 +303,7 @@ bool RequestWorker::exchange(const Job& job)
 	if (!job.body.empty() && !markSending())
 		return false;
 	// The key is only in the request, which does not exist until the server is connected
-	request.start(*getStream(), job.config, job.target, job.etag, getTimeMs(), job.body);
+	request.start(*getStream(), job.computer, job.target, job.etag, getTimeMs(), job.body);
 	while (!request.update(getTimeMs()))
 	{
 		if (isCancelled)

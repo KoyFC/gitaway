@@ -15,7 +15,7 @@
 
 namespace {
 
-const Config CONFIG = {0x64400001, 8420, "secret", ""};
+const Computer CONFIG = {"PC", 0x64400001, 8420, "secret"};
 
 // Gives the response in parts, to check that it is not expected at once
 struct FakeStream : Stream
@@ -347,7 +347,7 @@ void testSocketStream()
 void testBiggestCommit()
 {
 	constexpr size_t MAX_REQUEST_BYTES = 10'240;
-	const Config config = {0x647FFFFF, 65535, std::string(128, 'k'), ""};
+	const Computer config = {"PC", 0x647FFFFF, 65535, std::string(128, 'k')};
 	const std::vector<std::string> versions(200, std::string(16, 'f'));
 
 	// 500 units of the keyboard: what grows the most in JSON, and in UTF-8

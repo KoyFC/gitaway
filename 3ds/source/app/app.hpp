@@ -123,6 +123,8 @@ private:
 	bool parseResponse();
 	void fail(std::string message);
 	bool readConfig();
+	// To the computer in use, and only to it
+	void send(const std::string& target, const std::string& etag, const std::string& body = "");
 	std::string getTarget() const;
 	std::string getRequestErrorMessage();
 	// For a response that is not a success
@@ -214,6 +216,8 @@ private:
 	std::string etag;
 
 	Config config;
+	// The one of the config that the requests are for
+	Computer computer;
 	RequestWorker request;
 
 	RepoList repoList;

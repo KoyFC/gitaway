@@ -24,13 +24,13 @@ constexpr size_t MAX_ETAG_BYTES = 128;
 // So that a cancelled request ends soon
 constexpr int MAX_READS_PER_UPDATE = 8;
 
-std::string buildRequest(const Config& config, const std::string& target, const std::string& etag,
+std::string buildRequest(const Computer& computer, const std::string& target, const std::string& etag,
 	const std::string& body)
 {
 	const bool isPost = !body.empty();
 	return std::string(isPost ? "POST " : "GET ") + target + " HTTP/1.1\r\n"
-		"Host: " + formatAddress(config.address) + ":" + std::to_string(config.port) + "\r\n"
-		"Authorization: Bearer " + config.key + "\r\n"
+		"Host: " + formatAddress(computer.address) + ":" + std::to_string(computer.port) + "\r\n"
+		"Authorization: Bearer " + computer.key + "\r\n"
 		"Accept: application/json\r\n"
 		+ (isPost ? "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n"
 			: etag.empty() ? "" : "If-None-Match: " + etag + "\r\n")
@@ -74,14 +74,14 @@ bool readHeader(std::string_view line, std::string_view name, std::string_view& 
 
 } // namespace
 
-void HttpRequest::start(Stream& newStream, const Config& config, const std::string& target,
+void HttpRequest::start(Stream& newStream, const Computer& computer, const std::string& target,
 	const std::string& knownEtag, uint64_t now, const std::string& body)
 {
 	reset();
 	stream = &newStream;
 	lastProgressTime = now;
 	isPost = !body.empty();
-	request = buildRequest(config, target, knownEtag, body);
+	request = buildRequest(computer, target, knownEtag, body);
 	step = Step::Sending;
 }
 

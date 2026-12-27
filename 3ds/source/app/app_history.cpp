@@ -58,7 +58,7 @@ void App::startLoadMore()
 {
 	task = Task::More;
 	// From the first commit, so that new ones don't move the pages
-	request.start(config, historyTarget(getRepo().id, history.commits.front().hash, history.commits.size()), "");
+	send(historyTarget(getRepo().id, history.commits.front().hash, history.commits.size()), "");
 }
 
 // A failure keeps the commits that are listed
