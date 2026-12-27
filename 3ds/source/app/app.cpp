@@ -49,6 +49,22 @@ const char* getHttpErrorMessage(HttpError error)
 	}
 }
 
+const char* getLanErrorMessage(RequestError error)
+{
+	switch (error)
+	{
+	case RequestError::PcTimeout:
+		return "The PC does not answer. Check that it is on, not sleeping, and in the same Wi-Fi.";
+	case RequestError::PcRefused:
+		return "Can't connect to the PC. Check that the server is running and that its firewall allows the port.";
+	case RequestError::LanRejected:
+		return "What answered could not show that it has this key, so nothing was sent to it. Check \"key\" in "
+			"config.txt, and that the server was restarted after adding the device.";
+	default:
+		return nullptr;
+	}
+}
+
 const char* getConnectionErrorMessage(RequestError error, bool isTailscale)
 {
 	switch (error)
@@ -451,8 +467,11 @@ std::string App::getRequestErrorMessage()
 {
 	const RequestError error = request.getError();
 	const std::string& detail = request.getErrorDetail();
-	const char* message = error == RequestError::Http ? getHttpErrorMessage(request.getHttpError())
-		: getConnectionErrorMessage(error, isTailscaleAddress(computer.address));
+	const char* message = error == RequestError::Http ? getHttpErrorMessage(request.getHttpError()) : nullptr;
+	if (!message && connection.route == Route::Lan)
+		message = getLanErrorMessage(error);
+	if (!message)
+		message = getConnectionErrorMessage(error, connection.route == Route::Tailscale);
 	return std::string(message) + (detail.empty() || error == RequestError::NoWifi ? "" : " (" + detail + ")");
 }
 
@@ -569,7 +588,7 @@ void App::fail(std::string message)
 
 void App::send(const std::string& target, const std::string& etag, const std::string& body)
 {
-	request.start(computer, config.tailscaleKey, target, etag, body);
+	request.start(connection, config.tailscaleKey, target, etag, body);
 }
 
 std::string App::getTarget() const

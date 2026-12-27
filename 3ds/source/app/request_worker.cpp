@@ -2,6 +2,8 @@
 
 #include "network.hpp"
 
+#include <psa/crypto.h>
+
 namespace {
 
 constexpr size_t STACK_BYTES = 64 * 1024;
@@ -79,11 +81,11 @@ RequestWorker::~RequestWorker()
 	threadFree(thread);
 }
 
-void RequestWorker::start(const Computer& computer, const std::string& authKey, const std::string& target,
+void RequestWorker::start(const Connection& connection, const std::string& authKey, const std::string& target,
 	const std::string& etag, const std::string& body)
 {
 	LightLock_Lock(&lock);
-	nextJob = {computer, authKey, target, etag, body};
+	nextJob = {connection, authKey, target, etag, body};
 	isSent = false;
 	hasNextJob = thread != nullptr;
 	isCancelled = true;
@@ -183,17 +185,17 @@ void RequestWorker::runJob(const Job& job)
 	errorDetail.clear();
 	if (checkSleep())
 		disconnect();
-	// A connection, or a network, is only for the server that it was opened for
-	if (job.computer.address != connected.address || job.computer.port != connected.port
+	// A connection, or a network, is only for the route that it was opened for
+	if (job.connection.route != connected.route || job.connection.endpoints != connected.endpoints
 		|| job.authKey != connectedAuthKey)
 	{
 		disconnectAll();
 		failureCount = 0;
 	}
 	// Two computers can be on the same server, with their own keys
-	else if (job.computer.key != connected.key)
+	else if (job.connection.key != connected.key)
 		disconnect();
-	connected = job.computer;
+	connected = job.connection;
 	connectedAuthKey = job.authKey;
 	// A write never uses a connection that may be closed
 	if (!job.body.empty())
@@ -203,7 +205,7 @@ void RequestWorker::runJob(const Job& job)
 	do
 	{
 		wasReused = getStream() != nullptr;
-		error = wasReused ? RequestError::None : connect(job.computer, job.authKey);
+		error = wasReused ? RequestError::None : connect(job.connection, job.authKey);
 		if (error == RequestError::None && !isCancelled && !getStream())
 		{
 			error = RequestError::PcRefused;
@@ -229,8 +231,9 @@ void RequestWorker::runJob(const Job& job)
 	}
 	else if (error == RequestError::None && request.getError() != HttpError::None)
 	{
-		// Without Tailscale, the first write is what tells if it is connected
-		error = request.getError() == HttpError::ConnectionLost && !request.hasSentBytes() ? RequestError::PcRefused
+		// Without TLS, the first write is what tells if it is connected
+		error = job.connection.route != Route::Lan && request.getError() == HttpError::ConnectionLost
+				&& !request.hasSentBytes() ? RequestError::PcRefused
 			: RequestError::Http;
 		errorDetail = request.getErrorDetail();
 	}
@@ -249,7 +252,48 @@ void RequestWorker::runJob(const Job& job)
 	}
 }
 
-RequestError RequestWorker::connect(const Computer& computer, const std::string& authKey)
+// Only with Tailscale left, as its thread uses Mbed TLS too, which has no locks
+RequestError RequestWorker::connectLan(const Connection& connection)
+{
+	tailnet.leave();
+	if (psa_crypto_init() != PSA_SUCCESS)
+	{
+		errorDetail = "crypto";
+		return RequestError::Console;
+	}
+	phase = Phase::Connecting;
+	lanConnection = std::make_unique<LanConnection>();
+	lanConnection->start(connection.endpoints, connection.key, getTimeMs());
+	LanConnection::Status status = lanConnection->update(getTimeMs());
+	while (status == LanConnection::Status::Pending && !isCancelled)
+	{
+		svcSleepThread(WAIT_NS);
+		status = lanConnection->update(getTimeMs());
+	}
+	if (status == LanConnection::Status::Connected)
+	{
+		endpoint = lanConnection->getEndpoint();
+		return RequestError::None;
+	}
+	const LanConnection::Error result = lanConnection->getError();
+	errorDetail = lanConnection->getErrorDetail();
+	lanConnection.reset();
+	switch (result)
+	{
+	case LanConnection::Error::Timeout:
+		return RequestError::PcTimeout;
+	// One that does not have the key answers with an alert. Only closing is what a server
+	// does with too many connections, or while it stops.
+	case LanConnection::Error::Rejected:
+		return RequestError::LanRejected;
+	case LanConnection::Error::Internal:
+		return RequestError::Console;
+	default:
+		return RequestError::PcRefused;
+	}
+}
+
+RequestError RequestWorker::connect(const Connection& connection, const std::string& authKey)
 {
 	disconnect();
 	if (!network::isWifiConnected())
@@ -260,7 +304,12 @@ RequestError RequestWorker::connect(const Computer& computer, const std::string&
 		return RequestError::Console;
 	}
 
-	if (isTailscaleAddress(computer.address))
+	// Never one of the other ways if this one fails
+	if (connection.route == Route::Lan)
+		return connectLan(connection);
+	endpoint = connection.endpoints.front();
+	const Computer computer = {"", endpoint.address, endpoint.port, connection.key};
+	if (connection.route == Route::Tailscale)
 	{
 		Tailnet::Error result = Tailnet::Error::None;
 		if (!tailnet.isJoined())
@@ -309,7 +358,8 @@ bool RequestWorker::exchange(const Job& job)
 	if (!job.body.empty() && !markSending())
 		return false;
 	// The key is only in the request, which does not exist until the server is connected
-	request.start(*getStream(), job.computer, job.target, job.etag, getTimeMs(), job.body);
+	request.start(*getStream(), {"", endpoint.address, endpoint.port, job.connection.key}, job.target, job.etag,
+		getTimeMs(), job.body);
 	while (!request.update(getTimeMs()))
 	{
 		if (isCancelled)
@@ -339,12 +389,15 @@ bool RequestWorker::checkSleep()
 
 Stream* RequestWorker::getStream()
 {
+	if (lanConnection)
+		return lanConnection->getStream();
 	return localStream ? localStream.get() : tailnet.getStream();
 }
 
 void RequestWorker::disconnect()
 {
 	localStream.reset();
+	lanConnection.reset();
 	tailnet.disconnect();
 }
 

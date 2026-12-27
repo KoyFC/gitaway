@@ -279,6 +279,8 @@ private:
 	ListView computersView;
 	// The one that the requests are for. Empty until one is chosen.
 	Computer computer;
+	// How it is reached
+	Connection connection;
 	RequestWorker request;
 
 	// Of all the computers, kept while the app is open

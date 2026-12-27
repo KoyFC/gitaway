@@ -1,7 +1,8 @@
 #pragma once
 
-#include "config.hpp"
+#include "connection.hpp"
 #include "http_request.hpp"
+#include "lan_connection.hpp"
 #include "socket_stream.hpp"
 #include "tailnet.hpp"
 
@@ -22,6 +23,8 @@ enum class RequestError
 	PcNotFound,
 	PcTimeout,
 	PcRefused,
+	// What is at that address of the local network is not the computer of the key
+	LanRejected,
 	// Connected, but see getHttpError()
 	Http,
 };
@@ -52,8 +55,8 @@ public:
 	// Replaces the previous request, even if it has not finished. With a body it is
 	// a POST, which uses a new connection and is never sent twice.
 	// authKey is to join Tailscale the first time, and can be empty.
-	void start(const Computer& computer, const std::string& authKey, const std::string& target, const std::string& etag,
-		const std::string& body = "");
+	void start(const Connection& connection, const std::string& authKey, const std::string& target,
+		const std::string& etag, const std::string& body = "");
 	// Discards the request and its response
 	void cancel();
 	bool isFinished();
@@ -74,7 +77,7 @@ public:
 private:
 	struct Job
 	{
-		Computer computer;
+		Connection connection;
 		std::string authKey;
 		std::string target;
 		std::string etag;
@@ -84,7 +87,8 @@ private:
 	void run();
 	void runJob(const Job& job);
 	void waitWhileIdle();
-	RequestError connect(const Computer& computer, const std::string& authKey);
+	RequestError connect(const Connection& connection, const std::string& authKey);
+	RequestError connectLan(const Connection& connection);
 	// Returns false, without marking it, if it was cancelled
 	bool markSending();
 	// Returns false if it was cancelled
@@ -114,8 +118,12 @@ private:
 	HttpRequest request;
 
 	Tailnet tailnet;
+	// Unencrypted
 	std::unique_ptr<SocketStream> localStream;
-	Computer connected;
+	std::unique_ptr<LanConnection> lanConnection;
+	// What the open connection is for, and the address that it uses
+	Connection connected;
+	Endpoint endpoint;
 	std::string connectedAuthKey;
 	uint64_t lastUseTime = 0;
 	int failureCount = 0;

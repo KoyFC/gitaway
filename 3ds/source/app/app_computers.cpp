@@ -87,6 +87,8 @@ void App::openComputer()
 	if (!isSame)
 		forgetComputer();
 	computer = chosen;
+	connection = {isTailscaleAddress(computer.address) ? Route::Tailscale : Route::Http, computer.key,
+		{{computer.address, computer.port}}};
 	// What was loaded is still there, and so is the connection
 	if (isSame && hasRepos && state == State::Ready)
 	{

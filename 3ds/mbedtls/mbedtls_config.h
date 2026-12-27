@@ -9,6 +9,12 @@
 #define MBEDTLS_SSL_CLI_C
 #define MBEDTLS_SSL_PROTO_TLS1_2
 #define MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED
+// With the server of gitaway in the local network
+#define MBEDTLS_KEY_EXCHANGE_ECDHE_PSK_ENABLED
+// Only for the tests on the PC, which need the other end
+#ifndef __3DS__
+#define MBEDTLS_SSL_SRV_C
+#endif
 #define MBEDTLS_SSL_SERVER_NAME_INDICATION
 #define MBEDTLS_SSL_EXTENDED_MASTER_SECRET
 #define MBEDTLS_SSL_KEEP_PEER_CERTIFICATE

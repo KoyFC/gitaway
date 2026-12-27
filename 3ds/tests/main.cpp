@@ -9,6 +9,8 @@ void testDiffCache();
 void testDnsQuery();
 void testHttpRequest();
 void testKeptRepos();
+void testLanConnection();
+void testTlsStream();
 void testPatch();
 void testPreview();
 void testSelection();
@@ -27,6 +29,8 @@ int main()
 	testDnsQuery();
 	testHttpRequest();
 	testKeptRepos();
+	testLanConnection();
+	testTlsStream();
 	testPatch();
 	testPreview();
 	testSelection();

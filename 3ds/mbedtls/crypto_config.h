@@ -10,6 +10,7 @@
 #define PSA_WANT_ALG_SHA_256 1
 #define PSA_WANT_ALG_SHA_384 1
 #define PSA_WANT_ALG_TLS12_PRF 1
+#define PSA_WANT_ALG_TLS12_PSK_TO_MS 1
 // Only to verify: one of the roots of Let's Encrypt is RSA
 #define PSA_WANT_ALG_RSA_PKCS1V15_SIGN 1
 
