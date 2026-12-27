@@ -32,6 +32,20 @@ Not built yet. The idea is that one computer that is always on, such as a mini P
 - It does not keep copies of the repos to commit on: the same work could then change in two places at once.
 - It would have access to every computer, and a copy of part of the code, so it is the one to protect the most.
 
+## Planned: a service with a web page
+
+Not built yet. The idea is to install the server once and set it up without editing files, as [Sunshine](https://github.com/LizardByte/Sunshine) does. Linux first.
+
+1. **Start by itself:** a systemd service of the user, not of root, so that it uses the same git settings and keys.
+2. **A local web page:**
+   - The devices, with a switch to let each one commit, and another to revoke it.
+   - The folders, and in which repos each device can commit.
+   - The access from the local network, and the last commits made from a device.
+3. **Pairing with a PIN:** the client shows it and it is typed in the web page, instead of copying keys to the SD card.
+4. **Maybe later:** a tray icon to see if it is running and open the page, and a package that does not need Node installed.
+
+The web page can give write permission, so only the PC itself can open it. A computer without a screen needs another safe way in, still to be decided. A full native interface is not planned, as it would repeat the web page.
+
 ## Structure
 
 - `server/`: TypeScript and Express service on Node that runs on the PC (Linux).
