@@ -3,6 +3,7 @@
 void testJsonReader();
 void testApi();
 void testCommitList();
+void testComputerList();
 void testConfig();
 void testConventionalCommit();
 void testDiffCache();
@@ -24,6 +25,7 @@ int main()
 	testJsonReader();
 	testApi();
 	testCommitList();
+	testComputerList();
 	testConfig();
 	testConventionalCommit();
 	testDiffCache();

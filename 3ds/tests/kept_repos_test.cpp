@@ -54,17 +54,4 @@ void testKeptRepos()
 	CHECK(kept.getDraft({changed.computers[1].key, "90fbbc34e82a"}) == "From the desktop");
 	CHECK(kept.getDraft({changed.computers[0].key, "90fbbc34e82a"}).empty());
 
-	// What has been loaded from a computer is only good for the same server and key
-	const Computer& computer = config.computers[0];
-	Computer other = computer;
-	other.name = "Tower";
-	CHECK(isSameServer(computer, other));
-	other.port++;
-	CHECK(!isSameServer(computer, other));
-	other = computer;
-	other.address++;
-	CHECK(!isSameServer(computer, other));
-	other = computer;
-	other.key = "two";
-	CHECK(!isSameServer(computer, other));
 }

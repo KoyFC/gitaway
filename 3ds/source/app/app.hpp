@@ -2,6 +2,7 @@
 
 #include "api.hpp"
 #include "commit_list.hpp"
+#include "computer_list.hpp"
 #include "config.hpp"
 #include "diff_cache.hpp"
 #include "kept_repos.hpp"
@@ -110,7 +111,11 @@ struct ComputerData
 class App : private ComputerData
 {
 public:
-	App() { readConfig(); }
+	App()
+	{
+		readConfig();
+		searchComputers();
+	}
 
 	void update(const Input& input);
 	bool wantsExit() const { return isExiting; }
@@ -227,7 +232,13 @@ private:
 	// In app_computers.cpp
 	void forgetComputer();
 	void openComputer();
+	void searchComputers();
+	// true if the rows of the list changed
+	bool updateSearch();
 	void updateComputers(const Input& input);
+	// How the computer of a row would be reached
+	Connection getConnection(const ComputerRow& row) const;
+	bool isInUse(const ComputerRow& row) const;
 	void drawComputerDetails() const;
 	void drawComputerList() const;
 
@@ -276,7 +287,11 @@ private:
 	Config config;
 	// Why there are no computers to show
 	std::string configError;
-	ListView computersView;
+	ComputerList computers;
+	// Why the last search could not be made
+	RequestError searchError = RequestError::None;
+	// No connection is left of what was loaded
+	bool isClosedBySearch = false;
 	// The one that the requests are for. Empty until one is chosen.
 	Computer computer;
 	// How it is reached

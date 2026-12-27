@@ -105,14 +105,15 @@ struct Block
 	bool isHttpAllowed = false;
 };
 
-// What is wrong with a computer once all its lines have been read
-const char* checkBlock(const Block& block)
+// What is wrong with a computer once all its lines have been read. One without "computer"
+// line needs "server", as before the search existed.
+const char* checkBlock(const Block& block, bool isNamed)
 {
-	if (!block.hasServer)
+	if (!block.hasServer && !isNamed)
 		return "\"server\" is missing.";
 	if (!block.hasKey)
 		return "\"key\" is missing.";
-	if (!isTailscaleAddress(block.computer.address))
+	if (block.hasServer && !isTailscaleAddress(block.computer.address))
 	{
 		if (!isPrivateAddress(block.computer.address))
 			return "\"server\" must be the Tailscale address of the PC, which starts with 100.";
@@ -132,7 +133,7 @@ std::string describeProblem(size_t number, const std::string& problem)
 // Checks the last block and adds its computer
 std::optional<std::string> addComputer(const Block& block, size_t number, Config& out)
 {
-	if (const char* problem = checkBlock(block))
+	if (const char* problem = checkBlock(block, number > 0))
 		return describeProblem(number, problem);
 	for (size_t i = 0; i < out.computers.size(); i++)
 	{
@@ -158,11 +159,6 @@ bool isTailscaleAddress(uint32_t address)
 {
 	// 100.64.0.0/10
 	return address >> 22 == 0x6440'0000 >> 22;
-}
-
-bool isSameServer(const Computer& computer, const Computer& other)
-{
-	return computer.address == other.address && computer.port == other.port && computer.key == other.key;
 }
 
 std::string formatAddress(uint32_t address)

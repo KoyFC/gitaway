@@ -152,6 +152,9 @@ void App::update(const Input& input)
 		if (shown == Screen::Computers && screen == Screen::Repos)
 			isListNew = true;
 	}
+	// The same when one is found
+	if (screen == Screen::Computers && updateSearch())
+		isListNew = true;
 	if (needsKeyboard)
 		return editMessage();
 	if (state == State::Writing && request.isFinished())
@@ -264,6 +267,8 @@ void App::pressStart()
 
 void App::stopRequest()
 {
+	// There is one job at a time, so this ends a search too
+	computers.stopSearch();
 	request.cancel();
 	task = Task::None;
 	preview.cancel();
@@ -501,9 +506,7 @@ bool App::parseResponse()
 		{
 			screen = Screen::Repos;
 			// It can have been moved while it connected
-			for (size_t i = 0; i < config.computers.size(); i++)
-				if (isSameServer(config.computers[i], computer))
-					computersView.move(static_cast<int>(i) - computersView.selected);
+			computers.select(computer.key, connection.route);
 		}
 		break;
 	}
@@ -588,6 +591,8 @@ void App::fail(std::string message)
 
 void App::send(const std::string& target, const std::string& etag, const std::string& body)
 {
+	computers.stopSearch();
+	isClosedBySearch = false;
 	request.start(connection, config.tailscaleKey, target, etag, body);
 }
 
@@ -677,7 +682,7 @@ void App::updateList(ListView& list, const Input& input)
 	// In a repo, L and R change the tab
 	u32 pageUp = isPadFree ? KEY_LEFT : KEY_DLEFT;
 	u32 pageDown = isPadFree ? KEY_RIGHT : KEY_DRIGHT;
-	if (screen == Screen::Computers || screen == Screen::Repos)
+	if (screen == Screen::Repos)
 	{
 		pageUp |= KEY_L;
 		pageDown |= KEY_R;

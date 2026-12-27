@@ -187,6 +187,7 @@ server=100.64.0.2:8420
 ```
 
 - A name has up to 32 characters, and two computers can't share a name or a key.
+- In a block, `server` is optional. A computer without it is only reached where the console finds it in the local network.
 - With blocks, every `server`, `key` and `allow_http` line goes below a `computer` line. A file without them is one computer, named "PC".
 - Each computer needs its own [server](#configuration), its own key (run `device:add` on it) and, over Tailscale, its own `tailscale serve`. Add its address to the grant of the console too: `"dst": ["100.64.0.1", "100.64.0.2"]`.
 - The key of a computer is only sent to that one. Choosing another one with Tailscale joins the network again, which takes a few seconds.
@@ -221,7 +222,12 @@ At home, the console can also connect directly to the PC, but **nothing is encry
 
 ### Controls
 
-The first screen is **Computers**, with the computers of `config.txt` and how each one is reached: "Tailscale" or "Local network, not encrypted". Nothing connects until you choose one. The top screen says if the selected one is connected, or why it could not be.
+The first screen is **Computers**, with the computers of `config.txt` in two parts:
+
+- **Local network:** the ones that answer on this Wi-Fi, over an encrypted connection ("Encrypted"), and the ones whose `server` is used with `allow_http=yes` ("Not encrypted"). The app looks for them when it opens, only for the computers of `config.txt`, and only the ones with `lan` in their server config answer. That setup is not described here yet.
+- **Tailscale:** the ones with a Tailscale address. The console joins the network only when you choose one of them.
+
+Nothing connects until you choose one. The top screen says if the selected one is connected, or why it could not be.
 
 | Button | Computers |
 | --- | --- |
@@ -229,9 +235,9 @@ The first screen is **Computers**, with the computers of `config.txt` and how ea
 | L / R | Page |
 | A | Connect and show its repos |
 | B | Cancel while it connects |
-| X | Read `config.txt` again |
+| X | Read `config.txt` again and search the local network again |
 
-B in the list of repos goes back to the computers. The connection stays open, so choosing the same one again is immediate; choosing another one closes it. What you had checked, your messages and the commits without an answer are kept for each computer.
+B in the list of repos goes back to the computers. What was loaded stays, so choosing the same one in the same way is immediate. There is no search in the background: after closing the lid or changing of Wi-Fi, press X. A search closes the connection and leaves Tailscale, so the next connection over it joins again. What you had checked, your messages and the commits without an answer are kept for each computer.
 
 A repo has two tabs, **Changes** and **History**. Press L or R, or touch a tab, to change between them. Each one keeps its place.
 
@@ -255,7 +261,7 @@ In Changes and in the files of a commit, the top screen shows a preview of the d
 
 You can also touch a row to select it, and touch it again to open it. In Changes, touch the box of a file to check or uncheck it, or the first row to check or uncheck all of them.
 
-While something loads, B cancels it. After an error, X tries again (in Computers, A does, and X reads `config.txt` again), except when the server refuses a commit before the review ("Can't commit"): then B goes back.
+While something loads, B cancels it. After an error, X tries again (in Computers, A does, and X reads `config.txt` and searches again), except when the server refuses a commit before the review ("Can't commit"): then B goes back.
 
 In a diff:
 

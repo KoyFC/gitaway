@@ -52,7 +52,12 @@ void testComputers()
 
 	// Each computer needs its own lines: allow_http included
 	CHECK(getProblem(first + "computer=Beta\nserver=100.64.0.2\n") == "Computer 2: \"key\" is missing.");
-	CHECK(getProblem(first + "computer=Beta\nkey=def\n") == "Computer 2: \"server\" is missing.");
+	// With "computer" lines, one without "server" is only for the local network
+	CHECK(!parseConfig(first + "computer=Beta\nkey=def\n", config));
+	CHECK(config.computers.size() == 2 && config.computers[1].address == 0 && config.computers[1].port == 0);
+	CHECK(getProblem("key=def\n") == "\"server\" is missing.");
+	CHECK(getProblem("computer=Beta\n") == "Computer 1: \"key\" is missing.");
+	CHECK(getProblem("computer=Beta\nkey=def\nserver=0.0.0.0\n").starts_with("Computer 1: \"server\" must be"));
 	CHECK(!isValid("computer=Alpha\nkey=a\nserver=10.0.0.1\ncomputer=Beta\nkey=b\nserver=10.0.0.2\nallow_http=yes"));
 	CHECK(!isValid("computer=Alpha\nkey=a\nserver=10.0.0.1\nallow_http=yes\ncomputer=Beta\nkey=b\nserver=10.0.0.2"));
 

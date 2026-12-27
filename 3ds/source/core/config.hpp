@@ -11,15 +11,13 @@
 struct Computer
 {
 	std::string name;
-	// IPv4 address, with the first number in the highest byte
+	// The IPv4 address of "server", with the first number in the highest byte. 0 if it has
+	// none, and then it is only reached where the search finds it.
 	uint32_t address = 0;
 	uint16_t port = 0;
 	// Only ever sent to this computer
 	std::string key;
 };
-
-// If what was loaded from one is also of the other. The name doesn't matter.
-bool isSameServer(const Computer& computer, const Computer& other);
 
 struct Config
 {
