@@ -13,6 +13,34 @@ void testTargets()
 	CHECK(diffTarget("3f9a", "src/a file.ts") == "/api/diff?repo=3f9a&path=src%2Fa%20file.ts");
 }
 
+void testHistory()
+{
+	CHECK(historyTarget("3f9a") == "/api/history?repo=3f9a");
+	CHECK(historyTarget("3f9a", "ab", 50) == "/api/history?repo=3f9a&from=ab&skip=50");
+	CHECK(commitDetailsTarget("3f9a", "ab") == "/api/history/commit?repo=3f9a&commit=ab");
+	CHECK(historyDiffTarget("3f9a", "ab", "a b") == "/api/history/diff?repo=3f9a&commit=ab&path=a%20b");
+
+	HistoryPage page;
+	CHECK(parseHistory(R"({"commits":[{"hash":"ab12","shortHash":"ab","summary":"Fix it","author":"Ann",
+		"date":"2026-01-02 03:04","new":1}],"hasMore":true})", page));
+	CHECK(page.commits.size() == 1 && page.hasMore);
+	CHECK(page.commits[0].hash == "ab12" && page.commits[0].shortHash == "ab" && page.commits[0].summary == "Fix it");
+	CHECK(page.commits[0].author == "Ann" && page.commits[0].date == "2026-01-02 03:04");
+	CHECK(parseHistory(R"({"commits":[],"hasMore":false})", page) && page.commits.empty() && !page.hasMore);
+	CHECK(!parseHistory(R"({"message":"no"})", page));
+	CHECK(!parseHistory(R"({"commits":[{"summary":"a"}]})", page));
+
+	CommitDetails details;
+	CHECK(parseCommitDetails(R"({"hash":"ab","shortHash":"a","summary":"T","author":"A","date":"d","body":"B\nC",
+		"messageTruncated":true,"files":[{"path":"c","oldPath":"b","status":"renamed"}],"total":3,"truncated":true})",
+		details));
+	CHECK(details.info.hash == "ab" && details.info.summary == "T" && details.body == "B\nC");
+	CHECK(details.isMessageCut && details.truncated && details.total == 3);
+	CHECK(details.files.size() == 1 && details.files[0].oldPath == "b" && details.files[0].status == FileState::Renamed);
+	CHECK(!parseCommitDetails(R"({"hash":"ab"})", details));
+	CHECK(!parseCommitDetails(R"({"files":[]})", details));
+}
+
 void testRepoList()
 {
 	RepoList list;
@@ -130,6 +158,7 @@ void testWriteResponses()
 void testApi()
 {
 	testTargets();
+	testHistory();
 	testRepoList();
 	testRepoStatus();
 	testFileDiff();

@@ -1,5 +1,7 @@
 #include "widgets.hpp"
 
+#include <string>
+
 namespace color = ui::color;
 
 void drawBar(std::string_view title, std::string_view note)
@@ -8,6 +10,17 @@ void drawBar(std::string_view title, std::string_view note)
 	const float noteWidth = ui::measureText(note, ui::SMALL);
 	ui::drawText(note, ui::BOTTOM_WIDTH - MARGIN - noteWidth, 6.0f, ui::SMALL, color::MUTED);
 	ui::drawTextCut(title, MARGIN, 4.0f, ui::BODY, color::ACCENT, ui::BOTTOM_WIDTH - 3.0f * MARGIN - noteWidth, ui::Cut::Start);
+}
+
+void drawTabs(Tab current, std::string_view changesNote)
+{
+	ui::drawRect(0.0f, 0.0f, ui::BOTTOM_WIDTH, BAR_HEIGHT, color::BAR);
+	const float currentX = current == Tab::History ? TAB_WIDTH : 0.0f;
+	ui::drawRect(currentX + 2.0f, 2.0f, TAB_WIDTH - 4.0f, BAR_HEIGHT - 2.0f, color::BACKGROUND);
+
+	const std::string changes = "Changes" + (changesNote.empty() ? "" : " (" + std::string(changesNote) + ")");
+	ui::drawText(changes, MARGIN, 4.0f, ui::BODY, current == Tab::Changes ? color::ACCENT : color::MUTED);
+	ui::drawText("History", TAB_WIDTH + MARGIN, 4.0f, ui::BODY, current == Tab::History ? color::ACCENT : color::MUTED);
 }
 
 void drawFooter(std::string_view text, u32 textColor)
@@ -55,4 +68,41 @@ void drawBox(float y, Mark mark, bool isBlocked)
 		ui::drawRect(x + 2.0f + static_cast<float>(i), top + 6.0f + static_cast<float>(i), 2.0f, 2.0f, color::BACKGROUND);
 	for (int i = 0; i < 6; i++)
 		ui::drawRect(x + 5.0f + static_cast<float>(i), top + 8.0f - static_cast<float>(i), 2.0f, 2.0f, color::BACKGROUND);
+}
+
+// The same letters as "git status --short"
+std::string_view getStateLetter(FileState state)
+{
+	switch (state)
+	{
+	case FileState::Added:
+		return "A";
+	case FileState::Modified:
+		return "M";
+	case FileState::Deleted:
+		return "D";
+	case FileState::Renamed:
+		return "R";
+	case FileState::TypeChange:
+		return "T";
+	case FileState::Conflicted:
+		return "U";
+	default:
+		return "?";
+	}
+}
+
+u32 getStateColor(FileState state)
+{
+	switch (state)
+	{
+	case FileState::Added:
+	case FileState::Untracked:
+		return color::STAGED;
+	case FileState::Deleted:
+	case FileState::Conflicted:
+		return color::REMOVED;
+	default:
+		return color::UNSTAGED;
+	}
 }

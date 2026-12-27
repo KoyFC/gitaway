@@ -2,6 +2,7 @@
 
 void testJsonReader();
 void testApi();
+void testCommitList();
 void testConfig();
 void testDnsQuery();
 void testHttpRequest();
@@ -15,6 +16,7 @@ int main()
 {
 	testJsonReader();
 	testApi();
+	testCommitList();
 	testConfig();
 	testDnsQuery();
 	testHttpRequest();

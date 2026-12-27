@@ -1,5 +1,6 @@
 #pragma once
 
+#include "api.hpp"
 #include "list_view.hpp"
 #include "selection.hpp"
 #include "ui.hpp"
@@ -13,12 +14,16 @@ constexpr float MARGIN = 10.0f;
 constexpr float FOOTER_Y = 218.0f;
 
 void drawBar(std::string_view title, std::string_view note = {});
+// In place of the bar. changesNote is how many files have changes, if it is known.
+void drawTabs(Tab current, std::string_view changesNote = {});
 void drawFooter(std::string_view text, u32 color = ui::color::MUTED);
 void drawScrollBar(float x, float y, float height, float position, int visible, int count);
 void drawTopMessage(std::string_view title, u32 titleColor, std::string_view text, std::string_view note = {});
 // The box of a row that starts at y. A blocked one is empty and grey.
 void drawBox(float y, Mark mark, bool isBlocked = false);
 
+std::string_view getStateLetter(FileState state);
+u32 getStateColor(FileState state);
 // Draws the selection and the scroll bar. drawRow gets the index and the y of each row.
 template <typename DrawRow>
 void drawList(const ListView& list, float listY, DrawRow drawRow)

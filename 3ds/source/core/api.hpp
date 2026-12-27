@@ -82,6 +82,35 @@ struct FileDiff
 	std::string version;
 };
 
+// A commit of the history
+struct CommitInfo
+{
+	std::string hash;
+	std::string shortHash;
+	// The first paragraph of the message
+	std::string summary;
+	std::string author;
+	std::string date;
+};
+
+struct HistoryPage
+{
+	std::vector<CommitInfo> commits;
+	bool hasMore = false;
+};
+
+struct CommitDetails
+{
+	CommitInfo info;
+	// The rest of the message
+	std::string body;
+	bool isMessageCut = false;
+	// Without version or blocked
+	std::vector<ChangedFile> files;
+	uint32_t total = 0;
+	bool truncated = false;
+};
+
 // Where a commit would go
 struct CommitPreview
 {
@@ -92,6 +121,11 @@ std::string reposTarget();
 std::string statusTarget(const std::string& repoId);
 std::string diffTarget(const std::string& repoId, const std::string& path);
 std::string commitTarget(const std::string& repoId, const std::string& snapshot);
+// from is the first commit of the first page, empty to ask for that page
+std::string historyTarget(const std::string& repoId, const std::string& from = "", size_t skip = 0);
+std::string commitDetailsTarget(const std::string& repoId, const std::string& hash);
+// The response is read with parseFileDiff
+std::string historyDiffTarget(const std::string& repoId, const std::string& hash, const std::string& path);
 
 // The targets and bodies of the POST requests. versions are the ones of the files to commit.
 constexpr char COMMIT_POST_TARGET[] = "/api/commit";
@@ -108,6 +142,8 @@ bool parseRepoList(std::string_view json, RepoList& out);
 bool parseRepoStatus(std::string_view json, RepoStatus& out);
 bool parseFileDiff(std::string_view json, FileDiff& out);
 bool parseCommitPreview(std::string_view json, CommitPreview& out);
+bool parseHistory(std::string_view json, HistoryPage& out);
+bool parseCommitDetails(std::string_view json, CommitDetails& out);
 // hash is empty if the server says that no commit was made
 bool parseCommitHash(std::string_view json, std::optional<std::string>& hash);
 

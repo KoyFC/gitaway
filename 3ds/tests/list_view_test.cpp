@@ -47,4 +47,8 @@ void testListView()
 	CHECK(isHit(two, true, 5.0f, 80.0f, ListPart::Box, 1));
 	CHECK(isHit(two, true, 5.0f, 106.0f, ListPart::Nothing));
 	CHECK(isHit(ListView{}, true, 5.0f, 28.0f, ListPart::Nothing));
+
+	CHECK(hitTab(0.0f, 0.0f) == Tab::Changes && hitTab(159.0f, 23.0f) == Tab::Changes);
+	CHECK(hitTab(160.0f, 0.0f) == Tab::History && hitTab(319.0f, 23.0f) == Tab::History);
+	CHECK(hitTab(10.0f, BAR_HEIGHT) == Tab::None);
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "api.hpp"
+#include "commit_list.hpp"
 #include "config.hpp"
 #include "list_view.hpp"
 #include "message_layout.hpp"
@@ -26,7 +27,8 @@ struct Input
 	touchPosition touch;
 };
 
-// The screens (repos -> files -> diff, or the commit) and the request that fills each one
+// The screens (repos -> files -> diff, or the commit; and history -> commit -> diff)
+// and the request that fills each one
 class App
 {
 public:
@@ -45,6 +47,10 @@ private:
 		Diff,
 		// The review of a commit, and everything about sending it
 		Commit,
+		// The other tab of a repo, and what is opened from it
+		History,
+		HistoryCommit,
+		HistoryDiff,
 	};
 
 	enum class State
@@ -84,6 +90,8 @@ private:
 		bool isResult = false;
 	};
 
+	// Cancels whatever is being asked for
+	void stopRequest();
 	// Asks the server for the content of the current screen
 	void load();
 	void finishLoad();
@@ -112,6 +120,7 @@ private:
 	const Repo& getRepo() const { return repoList.repos[static_cast<size_t>(repoView.selected)]; }
 	// Null if there is none selected
 	const ChangedFile* getFile() const;
+	bool isRepoTab() const { return screen == Screen::Files || screen == Screen::History; }
 	Selection& getSelection() { return selections[getRepo().id]; }
 	// The same, to draw it
 	const Selection& findSelection() const;
@@ -139,6 +148,18 @@ private:
 	void drawCommitTop() const;
 	void drawCommitBottom() const;
 
+	// In app_history.cpp
+	void showTab(Tab tab);
+	bool updateTabs(const Input& input);
+	void startLoadMore();
+	void finishLoadMore();
+	void layoutDetails();
+	void updateHistory(const Input& input);
+	void drawHistoryDetails() const;
+	void drawHistoryList() const;
+	void drawCommitMessage() const;
+	void drawCommitFiles() const;
+
 	void drawRepoDetails() const;
 	void drawFileDetails() const;
 	void drawPatch() const;
@@ -164,6 +185,21 @@ private:
 	ListView repoView;
 	RepoStatus repoStatus;
 	ListView fileView;
+	// false until the list of changes of this repo has arrived
+	bool hasStatus = false;
+
+	CommitList history;
+	// false until it has arrived, and after anything that can have added a commit
+	bool hasHistory = false;
+	// The snapshot of the list of changes that it was loaded with
+	std::string historySnapshot;
+	bool isLoadingMore = false;
+	// Why older commits could not be loaded, until it is tried again
+	std::string moreError;
+
+	CommitDetails details;
+	ListView detailsView;
+	MessageLayout detailsMessage;
 
 	FileDiff diff;
 	Patch patch;

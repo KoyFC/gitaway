@@ -34,6 +34,23 @@ struct ListView
 	}
 };
 
+// The tabs of a repo take the place of the bar, each one half of the width
+enum class Tab
+{
+	None,
+	Changes,
+	History,
+};
+
+constexpr float TAB_WIDTH = 160.0f;
+
+inline Tab hitTab(float x, float y)
+{
+	if (y >= BAR_HEIGHT)
+		return Tab::None;
+	return x < TAB_WIDTH ? Tab::Changes : Tab::History;
+}
+
 enum class ListPart
 {
 	Nothing,

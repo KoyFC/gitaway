@@ -99,8 +99,12 @@ const char* getConnectionErrorMessage(RequestError error, bool isTailscale)
 	}
 }
 
-std::string getStatusMessage(int status, const std::string& serverMessage, bool isDiff)
+std::string getStatusMessage(int status, const std::string& serverMessage, bool isDiff, bool isHistory = false)
 {
+	// There are several things that can be missing, and the server says which one
+	if (isHistory && status == 404 && !serverMessage.empty())
+		return serverMessage + ".";
+
 	switch (status)
 	{
 	// The server explains why it refuses
@@ -144,43 +148,6 @@ const char* getStateName(FileState state)
 		return "conflicted";
 	default:
 		return "changed";
-	}
-}
-
-// The same letters as "git status --short"
-std::string_view getStateLetter(FileState state)
-{
-	switch (state)
-	{
-	case FileState::Added:
-		return "A";
-	case FileState::Modified:
-		return "M";
-	case FileState::Deleted:
-		return "D";
-	case FileState::Renamed:
-		return "R";
-	case FileState::TypeChange:
-		return "T";
-	case FileState::Conflicted:
-		return "U";
-	default:
-		return "?";
-	}
-}
-
-u32 getStateColor(FileState state)
-{
-	switch (state)
-	{
-	case FileState::Added:
-	case FileState::Untracked:
-		return color::STAGED;
-	case FileState::Deleted:
-	case FileState::Conflicted:
-		return color::REMOVED;
-	default:
-		return color::UNSTAGED;
 	}
 }
 
@@ -247,7 +214,7 @@ void App::update(const Input& input)
 	if (state == State::Loading && request.isFinished())
 	{
 		finishLoad();
-		isListNew = screen == Screen::Files;
+		isListNew = isRepoTab() || screen == Screen::HistoryCommit;
 	}
 	if (needsKeyboard)
 		return editMessage();
@@ -261,6 +228,11 @@ void App::update(const Input& input)
 		finishRefresh();
 		isListNew = etag != shownEtag;
 	}
+	if (isLoadingMore && request.isFinished())
+		finishLoadMore();
+	if (state == State::Ready && screen == Screen::History && !isLoadingMore && moreError.empty()
+		&& history.needsMore())
+		startLoadMore();
 	// Not in the list of repos, because the server has to search all its folders.
 	// Not in the review, which keeps what it opened with.
 	if (state == State::Ready && (screen == Screen::Files || screen == Screen::Diff) && !isRefreshing
@@ -279,6 +251,8 @@ void App::update(const Input& input)
 	if (state != State::Loading && state != State::Failed && state != State::Ready)
 		return updateWrite(input);
 
+	if (isRepoTab() && updateTabs(input))
+		return;
 	if (input.down & KEY_B)
 		return goBack();
 	if (state == State::Loading)
@@ -310,6 +284,12 @@ void App::update(const Input& input)
 		if (input.down & KEY_A)
 			sendCommit();
 		return;
+	case Screen::History:
+		return updateHistory(input);
+	case Screen::HistoryCommit:
+		return updateList(detailsView, input);
+	case Screen::HistoryDiff:
+		return updateDiff(input);
 	}
 }
 
@@ -321,10 +301,17 @@ void App::pressStart()
 	isExitArmed = true;
 }
 
-void App::load()
+void App::stopRequest()
 {
 	request.cancel();
 	isRefreshing = false;
+	isLoadingMore = false;
+}
+
+void App::load()
+{
+	stopRequest();
+	moreError.clear();
 	state = State::Loading;
 	etag.clear();
 
@@ -342,7 +329,7 @@ void App::finishLoad()
 	if (status != 200)
 	{
 		const bool isRefused = screen == Screen::Commit && (status == 403 || status == 409);
-		fail(getStatusMessage(status, parseErrorMessage(request.getBody()), screen == Screen::Diff));
+		fail(getRefusalMessage());
 		if (isRefused)
 		{
 			failureTitle = "Can't commit";
@@ -405,7 +392,9 @@ std::string App::getRequestErrorMessage()
 
 std::string App::getRefusalMessage() const
 {
-	return getStatusMessage(request.getStatus(), parseErrorMessage(request.getBody()), screen == Screen::Diff);
+	const bool isHistory = screen == Screen::History || screen == Screen::HistoryCommit || screen == Screen::HistoryDiff;
+	return getStatusMessage(request.getStatus(), parseErrorMessage(request.getBody()), screen == Screen::Diff,
+		isHistory);
 }
 
 // If it returns false, the previous content has not changed
@@ -436,9 +425,11 @@ bool App::parseResponse()
 		for (int i = 0; i < fileView.count; i++)
 			if (repoStatus.files[static_cast<size_t>(i)].path == selectedPath)
 				fileView.move(i - fileView.selected);
+		hasStatus = true;
 		break;
 	}
 	case Screen::Diff:
+	case Screen::HistoryDiff:
 	{
 		FileDiff newDiff;
 		if (!parseFileDiff(body, newDiff))
@@ -457,6 +448,26 @@ bool App::parseResponse()
 		pending.branch = std::move(preview.branch);
 		break;
 	}
+	case Screen::History:
+	{
+		HistoryPage page;
+		if (!parseHistory(body, page))
+			return false;
+		history.replace(std::move(page));
+		hasHistory = true;
+		historySnapshot = repoStatus.snapshot;
+		break;
+	}
+	case Screen::HistoryCommit:
+	{
+		CommitDetails newDetails;
+		if (!parseCommitDetails(body, newDetails))
+			return false;
+		details = std::move(newDetails);
+		detailsView.setCount(static_cast<int>(details.files.size()));
+		layoutDetails();
+		break;
+	}
 	}
 	etag = request.getEtag();
 	return true;
@@ -464,8 +475,7 @@ bool App::parseResponse()
 
 void App::fail(std::string message)
 {
-	request.cancel();
-	isRefreshing = false;
+	stopRequest();
 	errorMessage = std::move(message);
 	state = State::Failed;
 	failureTitle = "Could not load";
@@ -504,6 +514,14 @@ std::string App::getTarget() const
 		return diffTarget(getRepo().id, getFile()->path);
 	case Screen::Commit:
 		return commitTarget(pending.repoId, pending.snapshot);
+	case Screen::History:
+		return historyTarget(getRepo().id);
+	case Screen::HistoryCommit:
+		// Only opened with a commit selected, and the list doesn't change there
+		return commitDetailsTarget(getRepo().id, history.getSelected()->hash);
+	case Screen::HistoryDiff:
+		return historyDiffTarget(getRepo().id, details.info.hash,
+			details.files[static_cast<size_t>(detailsView.selected)].path);
 	default:
 		return reposTarget();
 	}
@@ -519,26 +537,34 @@ void App::goBack()
 	}
 
 	// The previous screen still has its content
-	request.cancel();
-	isRefreshing = false;
+	stopRequest();
 	hasRefreshFailed = false;
 	refreshFailures = 0;
 	etag.clear();
 	// It could have changed while it was not on screen
 	nextRefreshTime = 0;
 	state = State::Ready;
-	if (screen == Screen::Diff)
+	switch (screen)
 	{
+	case Screen::Diff:
 		screen = Screen::Files;
 		patch.clear();
-	}
-	else if (screen == Screen::Commit)
-	{
+		break;
+	case Screen::Commit:
 		screen = Screen::Files;
-	}
-	else
-	{
+		break;
+	case Screen::HistoryCommit:
+		screen = Screen::History;
+		break;
+	case Screen::HistoryDiff:
+		screen = Screen::HistoryCommit;
+		patch.clear();
+		break;
+	case Screen::Repos:
+	case Screen::Files:
+	case Screen::History:
 		screen = Screen::Repos;
+		break;
 	}
 }
 
@@ -551,9 +577,11 @@ void App::updateList(ListView& list, const Input& input)
 		list.move(-1);
 	if (input.repeated & KEY_DOWN)
 		list.move(1);
-	if (input.repeated & (KEY_L | KEY_LEFT))
+	// In a repo, L and R change the tab
+	const bool isRepoList = screen == Screen::Repos;
+	if (input.repeated & (isRepoList ? KEY_L | KEY_LEFT : KEY_LEFT))
 		list.move(-list.rows);
-	if (input.repeated & (KEY_R | KEY_RIGHT))
+	if (input.repeated & (isRepoList ? KEY_R | KEY_RIGHT : KEY_RIGHT))
 		list.move(list.rows);
 
 	bool isOpened = input.down & KEY_A;
@@ -615,20 +643,32 @@ const Selection& App::findSelection() const
 
 void App::openSelected()
 {
-	if (screen == Screen::Repos)
+	switch (screen)
 	{
+	case Screen::Repos:
 		screen = Screen::Files;
 		fileView = {};
 		// The header takes the place of a row
 		if (hasBoxes())
 			fileView.rows = ListView::VISIBLE_ROWS - 1;
 		repoStatus = {};
-	}
-	else
-	{
-		screen = Screen::Diff;
+		hasStatus = false;
+		history = {};
+		hasHistory = false;
+		break;
+	case Screen::Files:
+	case Screen::HistoryCommit:
+		screen = screen == Screen::Files ? Screen::Diff : Screen::HistoryDiff;
 		topLine = 0.0f;
 		leftColumn = 0.0f;
+		break;
+	case Screen::History:
+		screen = Screen::HistoryCommit;
+		details = {};
+		detailsView = {};
+		break;
+	default:
+		return;
 	}
 	load();
 }
@@ -677,7 +717,12 @@ void App::drawTop() const
 	case Screen::Files:
 		return drawFileDetails();
 	case Screen::Diff:
+	case Screen::HistoryDiff:
 		return drawPatch();
+	case Screen::History:
+		return drawHistoryDetails();
+	case Screen::HistoryCommit:
+		return drawCommitMessage();
 	case Screen::Commit:
 		break;
 	}
@@ -687,9 +732,14 @@ void App::drawBottom() const
 {
 	if (state == State::Loading || state == State::Failed)
 	{
-		drawBar("gitaway");
+		if (isRepoTab())
+			drawTabs(screen == Screen::History ? Tab::History : Tab::Changes);
+		else
+			drawBar("gitaway");
 		if (state == State::Loading)
-			return drawFooterText("B Cancel   START Exit");
+			return drawFooterText(isRepoTab() ? "B Cancel   L/R Tab   START Exit" : "B Cancel   START Exit");
+		if (isRepoTab())
+			return drawFooterText(canRetry ? "X Retry   L/R Tab   B Back   START Exit" : "L/R Tab   B Back");
 		if (screen == Screen::Repos)
 			return drawFooterText("X Retry   START Exit");
 		return drawFooterText(canRetry ? "X Retry   B Back   START Exit" : "B Back   START Exit");
@@ -704,7 +754,12 @@ void App::drawBottom() const
 	case Screen::Files:
 		return drawFileList();
 	case Screen::Diff:
+	case Screen::HistoryDiff:
 		return drawDiffDetails();
+	case Screen::History:
+		return drawHistoryList();
+	case Screen::HistoryCommit:
+		return drawCommitFiles();
 	case Screen::Commit:
 		break;
 	}
@@ -819,7 +874,7 @@ void App::drawRepoList() const
 
 void App::drawFileList() const
 {
-	drawBar(getRepo().name, std::to_string(repoStatus.total) + (repoStatus.total == 1 ? " file" : " files"));
+	drawTabs(Tab::Changes, std::to_string(repoStatus.total));
 
 	const bool hasHeader = hasBoxes() && !repoStatus.files.empty();
 	const Selection& selection = findSelection();
@@ -849,11 +904,11 @@ void App::drawFileList() const
 	if (hasRefreshFailed)
 		drawFooterText("Can't update, trying again...   B Back", color::ERROR);
 	else if (!hasBoxes())
-		drawFooterText("A Open   B Back   X Reload   L/R Page");
+		drawFooterText("A Open   B Back   X Reload   L/R Tab");
 	else if (unresolvedCommits.contains(getRepo().id))
-		drawFooterText("A Open  SELECT Check  Y Check commit  B Back");
+		drawFooterText("A Open  SELECT Check  Y Check commit  L/R Tab");
 	else
-		drawFooterText("A Open  SELECT Check  Y Commit  B Back  X Reload");
+		drawFooterText("A Open  SELECT Check  Y Commit  L/R Tab  B Back");
 }
 
 void App::drawDiffDetails() const
@@ -884,7 +939,8 @@ void App::drawDiffDetails() const
 			+ std::to_string(std::min(firstColumn + VISIBLE_COLUMNS, columnCount)) + " of " + std::to_string(columnCount);
 		ui::drawText(position, MARGIN, 194.0f, ui::SMALL, color::MUTED);
 	}
-	const ChangedFile* file = getFile();
+	// A diff of the history has no box
+	const ChangedFile* file = screen == Screen::Diff ? getFile() : nullptr;
 	if (hasBoxes() && file)
 	{
 		const bool isChecked = findSelection().isChecked(*file);
@@ -896,7 +952,7 @@ void App::drawDiffDetails() const
 
 	if (hasRefreshFailed)
 		drawFooterText("Can't update, trying again...   B Back", color::ERROR);
-	else if (hasBoxes())
+	else if (hasBoxes() && screen == Screen::Diff)
 		drawFooterText("SELECT Check   L/R Page   B Back   X Reload");
 	else
 		drawFooterText("Pad Scroll   L/R Page   B Back   X Reload");

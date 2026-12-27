@@ -177,8 +177,7 @@ void App::commitFailed(std::string reason)
 
 void App::showNotice(Notice newNotice)
 {
-	request.cancel();
-	isRefreshing = false;
+	stopRequest();
 	notice = std::move(newNotice);
 	state = State::Notice;
 	gate.lock();
@@ -198,6 +197,9 @@ void App::closeNotice()
 // To the list, loaded again because the versions of its files can have changed
 void App::leaveCommit()
 {
+	// Even if this load is cancelled, both lists are loaded again when they are shown
+	hasStatus = false;
+	hasHistory = false;
 	screen = Screen::Files;
 	load();
 }

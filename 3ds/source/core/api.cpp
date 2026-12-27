@@ -91,6 +91,34 @@ bool readChangedFile(JsonReader& reader, ChangedFile& file)
 	return !file.path.empty() && hasStatus;
 }
 
+// false if the key is not one of a commit, and then its value is not read
+bool readCommitMember(JsonReader& reader, const std::string& key, CommitInfo& commit)
+{
+	if (key == "hash")
+		reader.readString(commit.hash);
+	else if (key == "shortHash")
+		reader.readString(commit.shortHash);
+	else if (key == "summary")
+		reader.readString(commit.summary);
+	else if (key == "author")
+		reader.readString(commit.author);
+	else if (key == "date")
+		reader.readString(commit.date);
+	else
+		return false;
+	return true;
+}
+
+bool readCommit(JsonReader& reader, CommitInfo& commit)
+{
+	std::string key;
+	reader.enterObject();
+	while (reader.nextKey(key))
+		if (!readCommitMember(reader, key, commit))
+			reader.skipValue();
+	return !commit.hash.empty();
+}
+
 // A member of an object, with its quotes
 std::string jsonMember(std::string_view name, std::string_view value)
 {
@@ -117,6 +145,23 @@ std::string diffTarget(const std::string& repoId, const std::string& path)
 std::string commitTarget(const std::string& repoId, const std::string& snapshot)
 {
 	return "/api/commit?repo=" + percentEncode(repoId) + "&snapshot=" + percentEncode(snapshot);
+}
+
+std::string historyTarget(const std::string& repoId, const std::string& from, size_t skip)
+{
+	const std::string target = "/api/history?repo=" + percentEncode(repoId);
+	return from.empty() ? target : target + "&from=" + percentEncode(from) + "&skip=" + std::to_string(skip);
+}
+
+std::string commitDetailsTarget(const std::string& repoId, const std::string& hash)
+{
+	return "/api/history/commit?repo=" + percentEncode(repoId) + "&commit=" + percentEncode(hash);
+}
+
+std::string historyDiffTarget(const std::string& repoId, const std::string& hash, const std::string& path)
+{
+	return "/api/history/diff?repo=" + percentEncode(repoId) + "&commit=" + percentEncode(hash)
+		+ "&path=" + percentEncode(path);
 }
 
 std::string commitBody(const std::string& repoId, const std::string& snapshot, const std::vector<std::string>& versions,
@@ -303,6 +348,80 @@ bool parseCommitPreview(std::string_view json, CommitPreview& out)
 			reader.skipValue();
 	}
 	return reader.finish() && !out.branch.empty();
+}
+
+bool parseHistory(std::string_view json, HistoryPage& out)
+{
+	out = {};
+	JsonReader reader(json);
+	std::string key;
+	bool hasCommits = false;
+
+	reader.enterObject();
+	while (reader.nextKey(key))
+	{
+		if (key == "commits")
+		{
+			hasCommits = true;
+			reader.enterArray();
+			while (reader.nextItem())
+				if (!readCommit(reader, out.commits.emplace_back()))
+					return false;
+		}
+		else if (key == "hasMore")
+		{
+			out.hasMore = reader.readBool();
+		}
+		else
+		{
+			reader.skipValue();
+		}
+	}
+	return reader.finish() && hasCommits;
+}
+
+bool parseCommitDetails(std::string_view json, CommitDetails& out)
+{
+	out = {};
+	JsonReader reader(json);
+	std::string key;
+	bool hasFiles = false;
+
+	reader.enterObject();
+	while (reader.nextKey(key))
+	{
+		if (readCommitMember(reader, key, out.info))
+			continue;
+		if (key == "body")
+		{
+			reader.readString(out.body);
+		}
+		else if (key == "messageTruncated")
+		{
+			out.isMessageCut = reader.readBool();
+		}
+		else if (key == "files")
+		{
+			hasFiles = true;
+			reader.enterArray();
+			while (reader.nextItem())
+				if (!readChangedFile(reader, out.files.emplace_back()))
+					return false;
+		}
+		else if (key == "total")
+		{
+			out.total = reader.readUnsigned();
+		}
+		else if (key == "truncated")
+		{
+			out.truncated = reader.readBool();
+		}
+		else
+		{
+			reader.skipValue();
+		}
+	}
+	return reader.finish() && hasFiles && !out.info.hash.empty();
 }
 
 bool parseCommitHash(std::string_view json, std::optional<std::string>& hash)
