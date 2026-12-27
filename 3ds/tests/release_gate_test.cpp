@@ -16,4 +16,8 @@ void testReleaseGate()
 	gate.lock();
 	CHECK(gate.isBlocked(false));
 	CHECK(!gate.isBlocked(false));
+
+	// The sticks are the bits from 24, and the buttons the ones below
+	for (int bit = 0; bit < 32; bit++)
+		CHECK((((1u << bit) & ~STICK_KEYS) != 0) == (bit < 24));
 }

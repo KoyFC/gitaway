@@ -12,8 +12,8 @@ namespace {
 
 namespace color = ui::color;
 
-// A drifting pad would never be released, and would block every button
-constexpr u32 CIRCLE_PAD_KEYS = KEY_CPAD_UP | KEY_CPAD_DOWN | KEY_CPAD_LEFT | KEY_CPAD_RIGHT;
+static_assert(STICK_KEYS == (KEY_CPAD_UP | KEY_CPAD_DOWN | KEY_CPAD_LEFT | KEY_CPAD_RIGHT | KEY_CSTICK_UP
+	| KEY_CSTICK_DOWN | KEY_CSTICK_LEFT | KEY_CSTICK_RIGHT));
 // The ones that move a list with a preview
 constexpr u32 DPAD_KEYS = KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT;
 
@@ -200,7 +200,7 @@ void App::update(const Input& input)
 	}
 
 	// After the results, so that a press on the same frame doesn't reach what they show
-	if (gate.isBlocked((input.held & ~CIRCLE_PAD_KEYS) != 0))
+	if (gate.isBlocked((input.held & ~STICK_KEYS) != 0))
 		return;
 	if (isListNew)
 		return;
