@@ -111,3 +111,68 @@ std::string getBranchText(const std::optional<std::string>& branch)
 {
 	return branch ? "Branch: " + *branch : "No branch (detached HEAD)";
 }
+
+namespace {
+
+// A longer word before a colon is left as text
+constexpr size_t MAX_BADGE_TYPE = 12;
+constexpr float MAX_SCOPE_WIDTH = 80.0f;
+// Left for the rest of the title, or the badge is not worth it
+constexpr float MIN_TITLE_WIDTH = 40.0f;
+constexpr float BADGE_PADDING = 3.0f;
+constexpr float BADGE_GAP = 4.0f;
+
+std::string getBadgeLabel(const ConventionalCommit& commit)
+{
+	return std::string(commit.type) + (commit.isBreaking ? "!" : "");
+}
+
+} // namespace
+
+std::optional<TitleBadge> getTitleBadge(std::string_view title, float scale, float maxWidth)
+{
+	const std::optional<ConventionalCommit> commit = parseConventionalCommit(title);
+	if (!commit || commit->type.size() > MAX_BADGE_TYPE)
+		return std::nullopt;
+
+	float width = ui::measureText(commit->prefix, scale) + ui::measureText(getBadgeLabel(*commit), scale)
+		+ 2.0f * BADGE_PADDING + BADGE_GAP;
+	if (!commit->scope.empty())
+		width += std::min(ui::measureText(commit->scope, scale), MAX_SCOPE_WIDTH) + BADGE_GAP;
+	if (width + MIN_TITLE_WIDTH > maxWidth)
+		return std::nullopt;
+	return TitleBadge{*commit, width};
+}
+
+float drawTitleBadge(const TitleBadge& badge, float x, float y, float scale)
+{
+	const ConventionalCommit& commit = badge.commit;
+	const float end = x + badge.width;
+	ui::drawText(commit.prefix, x, y, scale, color::TEXT);
+	x += ui::measureText(commit.prefix, scale);
+
+	const std::optional<BadgeColors> colors = getBadgeColors(commit.type);
+	const std::string label = getBadgeLabel(commit);
+	const float width = ui::measureText(label, scale) + 2.0f * BADGE_PADDING;
+	const float height = 28.0f * scale;
+	// Invisible on the screen, and it sets the yellow badges apart from a selected row
+	ui::drawRect(x - 1.0f, y, width + 2.0f, height + 2.0f, color::BACKGROUND);
+	ui::drawRect(x, y + 1.0f, width, height, colors ? color::rgb(colors->background) : color::BAR);
+	ui::drawText(label, x + BADGE_PADDING, y, scale, colors ? color::rgb(colors->text) : color::TEXT);
+	if (!commit.scope.empty())
+		ui::drawTextCut(commit.scope, x + width + BADGE_GAP, y, scale, color::MUTED, MAX_SCOPE_WIDTH);
+	return end;
+}
+
+TitleIndent getTitleIndent(std::string_view message, float maxWidth)
+{
+	const std::string_view title = getMessageTitle(message);
+	TitleIndent indent;
+	if (const std::optional<TitleBadge> badge = getTitleBadge(title, ui::BODY, maxWidth))
+	{
+		indent.skip = title.size() - badge->commit.rest.size();
+		indent.width = badge->width;
+		indent.smallWidth = getTitleBadge(title, ui::SMALL, maxWidth)->width;
+	}
+	return indent;
+}

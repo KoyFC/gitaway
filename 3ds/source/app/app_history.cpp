@@ -89,7 +89,8 @@ void App::layoutDetails()
 	detailsMessage = layoutMessage(message, MESSAGE_WIDTH,
 		static_cast<size_t>(MESSAGE_HEIGHT / (LINE_FACTOR * ui::BODY)) - 1,
 		static_cast<size_t>(MESSAGE_HEIGHT / (LINE_FACTOR * ui::SMALL)) - 1,
-		[](std::string_view text, bool isSmall) { return ui::measureText(text, isSmall ? ui::SMALL : ui::BODY); });
+		[](std::string_view text, bool isSmall) { return ui::measureText(text, isSmall ? ui::SMALL : ui::BODY); },
+		getTitleIndent(message, MESSAGE_WIDTH));
 }
 
 void App::drawHistoryDetails() const
@@ -100,7 +101,14 @@ void App::drawHistoryDetails() const
 
 	const float width = ui::TOP_WIDTH - 48.0f;
 	ui::drawTextCut(getRepo().name, 24.0f, 12.0f, ui::BODY, color::ACCENT, width, ui::Cut::Start);
-	float y = ui::drawParagraph(commit->summary, 24.0f, 40.0f, ui::BODY, color::TEXT, width, 7) + 8.0f;
+	std::string_view title = commit->summary;
+	float indent = 0.0f;
+	if (const std::optional<TitleBadge> badge = getTitleBadge(title, ui::BODY, width))
+	{
+		indent = drawTitleBadge(*badge, 24.0f, 40.0f, ui::BODY) - 24.0f;
+		title = badge->commit.rest;
+	}
+	float y = ui::drawParagraph(title, 24.0f, 40.0f, ui::BODY, color::TEXT, width, 7, indent) + 8.0f;
 	ui::drawTextCut(commit->author, 24.0f, y, ui::BODY, color::MUTED, width);
 	ui::drawText(commit->date + "   " + commit->shortHash, 24.0f, y + 18.0f, ui::BODY, color::MUTED);
 	if (history.isFull())
@@ -112,8 +120,15 @@ void App::drawHistoryList() const
 {
 	drawTabs(Tab::History, hasStatus ? std::to_string(repoStatus.total) : "");
 	drawList(history.view, LIST_Y, [this](size_t index, float y) {
-		ui::drawTextCut(history.commits[index].summary, MARGIN, y + 4.0f, ui::BODY, color::TEXT,
-			ui::BOTTOM_WIDTH - 3.0f * MARGIN);
+		std::string_view title = history.commits[index].summary;
+		const float width = ui::BOTTOM_WIDTH - 3.0f * MARGIN;
+		float x = MARGIN;
+		if (const std::optional<TitleBadge> badge = getTitleBadge(title, ui::BODY, width))
+		{
+			x = drawTitleBadge(*badge, x, y + 4.0f, ui::BODY);
+			title = badge->commit.rest;
+		}
+		ui::drawTextCut(title, x, y + 4.0f, ui::BODY, color::TEXT, MARGIN + width - x);
 	});
 
 	if (!moreError.empty())
@@ -133,9 +148,15 @@ void App::drawCommitMessage() const
 
 	const float scale = detailsMessage.isSmall ? ui::SMALL : ui::BODY;
 	float y = MESSAGE_Y;
+	// Of the same title that was laid out
+	const std::optional<TitleBadge> badge = getTitleIndent(commit.summary, MESSAGE_WIDTH).skip == 0 ? std::nullopt
+		: getTitleBadge(getMessageTitle(commit.summary), scale, MESSAGE_WIDTH);
 	for (const MessageLine& line : detailsMessage.lines)
 	{
-		ui::drawText(line.text, 24.0f, y, scale, line.isTitle ? color::ACCENT : color::TEXT);
+		float x = 24.0f;
+		if (badge && &line == detailsMessage.lines.data())
+			x = drawTitleBadge(*badge, x, y, scale);
+		ui::drawText(line.text, x, y, scale, line.isTitle ? color::ACCENT : color::TEXT);
 		y += LINE_FACTOR * scale;
 	}
 	if (detailsMessage.isCut || details.isMessageCut)

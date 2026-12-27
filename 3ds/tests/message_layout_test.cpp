@@ -62,4 +62,17 @@ void testMessageLayout()
 	const MessageLayout cut = layout("1\n2\n3\n4\n5\n6", 3, 4);
 	CHECK(cut.isSmall && cut.isCut && join(cut) == "*1|2|3|");
 	CHECK(!layout("1\n2\n3\n4", 3, 4).isCut);
+
+	// A badge takes the place of the start of the title, and only of the title
+	const TitleIndent indent = {6, 50.0f, 40.0f};
+	const auto withBadge = [&](std::string_view message) {
+		return join(layoutMessage(message, 100.0f, 9, 9, measure, indent));
+	};
+	CHECK(withBadge("feat: abcde") == "*abcde|");
+	CHECK(withBadge("feat: abcdefgh") == "*abcde|*fgh|");
+	CHECK(withBadge("\nfeat: ab\nfeat: cdef") == "*ab|feat: cdef|");
+	// The space after the colon is trimmed from a title of only a prefix
+	CHECK(withBadge("feat: \n\nbody") == "*||body|");
+	CHECK(getMessageTitle("\n  feat: x \n\nbody\n") == "  feat: x ");
+	CHECK(getMessageTitle(" \n ").empty());
 }

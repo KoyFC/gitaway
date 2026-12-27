@@ -67,7 +67,8 @@ void App::openReview()
 	review = layoutMessage(getDraft(), MESSAGE_WIDTH,
 		static_cast<size_t>(MESSAGE_HEIGHT / (LINE_FACTOR * ui::BODY)),
 		static_cast<size_t>(MESSAGE_HEIGHT / (LINE_FACTOR * ui::SMALL)),
-		[](std::string_view text, bool isSmall) { return ui::measureText(text, isSmall ? ui::SMALL : ui::BODY); });
+		[](std::string_view text, bool isSmall) { return ui::measureText(text, isSmall ? ui::SMALL : ui::BODY); },
+		getTitleIndent(getDraft(), MESSAGE_WIDTH));
 	state = State::Ready;
 	gate.lock();
 }
@@ -246,9 +247,17 @@ void App::drawReview() const
 
 	const float scale = review.isSmall ? ui::SMALL : ui::BODY;
 	float y = MESSAGE_Y;
+	// As it will look in the history. What is sent is the draft, as written.
+	const auto draft = drafts.find(pending.repoId);
+	const std::optional<TitleBadge> badge = draft == drafts.end()
+			|| getTitleIndent(draft->second, MESSAGE_WIDTH).skip == 0 ? std::nullopt
+		: getTitleBadge(getMessageTitle(draft->second), scale, MESSAGE_WIDTH);
 	for (const MessageLine& line : review.lines)
 	{
-		ui::drawText(line.text, 24.0f, y, scale, line.isTitle ? color::ACCENT : color::TEXT);
+		float x = 24.0f;
+		if (badge && &line == review.lines.data())
+			x = drawTitleBadge(*badge, x, y, scale);
+		ui::drawText(line.text, x, y, scale, line.isTitle ? color::ACCENT : color::TEXT);
 		y += LINE_FACTOR * scale;
 	}
 	if (review.isCut)

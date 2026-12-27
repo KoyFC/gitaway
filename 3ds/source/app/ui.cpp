@@ -210,15 +210,22 @@ void drawTextCut(std::string_view text, float x, float y, float scale, u32 color
 	drawText(text, x + ellipsisWidth, y, scale, color);
 }
 
-float drawParagraph(std::string_view text, float x, float y, float scale, u32 color, float maxWidth, int maxLines)
+float drawParagraph(std::string_view text, float x, float y, float scale, u32 color, float maxWidth, int maxLines,
+	float indent)
 {
+	// The line of the indent is there even without text
+	if (text.empty() && indent > 0.0f)
+		return y + LINE_HEIGHT * scale;
 	for (int line = 1; !text.empty(); line++)
 	{
 		const float nextY = y + LINE_HEIGHT * scale;
-		size_t size = fitStart(text, scale, maxWidth);
+		const float lineX = x + indent;
+		const float lineWidth = maxWidth - indent;
+		indent = 0.0f;
+		size_t size = fitStart(text, scale, lineWidth);
 		if (line == maxLines || size == text.size())
 		{
-			drawTextCut(text, x, y, scale, color, maxWidth);
+			drawTextCut(text, lineX, y, scale, color, lineWidth);
 			return nextY;
 		}
 
@@ -228,7 +235,7 @@ float drawParagraph(std::string_view text, float x, float y, float scale, u32 co
 			size = split + 1;
 		else if (size == 0)
 			return y;
-		drawText(text.substr(0, size), x, y, scale, color);
+		drawText(text.substr(0, size), lineX, y, scale, color);
 		text.remove_prefix(size);
 		y = nextY;
 	}

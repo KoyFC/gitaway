@@ -64,8 +64,10 @@ float measureText(std::string_view text, float scale);
 void drawText(std::string_view text, float x, float y, float scale, u32 color);
 // Cuts the text with "..." if it doesn't fit
 void drawTextCut(std::string_view text, float x, float y, float scale, u32 color, float maxWidth, Cut cut = Cut::End);
-// Splits the text in lines, and returns the y below the last one
-float drawParagraph(std::string_view text, float x, float y, float scale, u32 color, float maxWidth, int maxLines);
+// Splits the text in lines, and returns the y below the last one. The first line
+// starts indent to the right.
+float drawParagraph(std::string_view text, float x, float y, float scale, u32 color, float maxWidth, int maxLines,
+	float indent = 0.0f);
 // Draws a character centered in a cell, made narrower if it doesn't fit
 void drawCell(uint32_t character, float x, float y, float width, float scale, u32 color);
 

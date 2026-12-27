@@ -4,6 +4,7 @@ void testJsonReader();
 void testApi();
 void testCommitList();
 void testConfig();
+void testConventionalCommit();
 void testDnsQuery();
 void testHttpRequest();
 void testPatch();
@@ -19,6 +20,7 @@ int main()
 	testApi();
 	testCommitList();
 	testConfig();
+	testConventionalCommit();
 	testDnsQuery();
 	testHttpRequest();
 	testPatch();

@@ -207,7 +207,7 @@ In a diff:
 
 The list of changes and its diffs reload by themselves every 5 seconds, without losing your place. On a slow network, or after an error, they wait longer, up to a minute. The list of repos and the history only reload with X. The history also reloads when you come back to its tab after a new commit or a change of branch that the list of changes has seen.
 
-The letters in the lists are: `A` added, `M` modified, `D` deleted, `R` renamed, `T` type changed, `U` conflicted and `?` untracked. The history shows the newest commits first, and asks for older ones as you move down. If that fails, press Down to try again.
+The letters in the lists are: `A` added, `M` modified, `D` deleted, `R` renamed, `T` type changed, `U` conflicted and `?` untracked. The history shows the newest commits first, and asks for older ones as you move down. If that fails, press Down to try again. A title such as `feat(ui): ...` ([Conventional Commits](https://www.conventionalcommits.org)) is shown with its type in a colored badge, as in Desktop Plus, also when you review a commit; the message itself does not change.
 
 ### Committing
 

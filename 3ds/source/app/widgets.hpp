@@ -1,7 +1,9 @@
 #pragma once
 
 #include "api.hpp"
+#include "conventional_commit.hpp"
 #include "list_view.hpp"
+#include "message_layout.hpp"
 #include "selection.hpp"
 #include "ui.hpp"
 
@@ -24,6 +26,21 @@ void drawBox(float y, Mark mark, bool isBlocked = false);
 
 std::string_view getStateLetter(FileState state);
 std::string getBranchText(const std::optional<std::string>& branch);
+
+// The badge that a commit title starts with. Its views are parts of the title.
+struct TitleBadge
+{
+	ConventionalCommit commit;
+	// With the prefix, the scope and the space after them
+	float width;
+};
+
+// Nothing if the title doesn't have one, or it doesn't fit in maxWidth
+std::optional<TitleBadge> getTitleBadge(std::string_view title, float scale, float maxWidth);
+// Returns where the rest of the title goes
+float drawTitleBadge(const TitleBadge& badge, float x, float y, float scale);
+// The room for the badge of a message of MESSAGE_WIDTH, in both sizes
+TitleIndent getTitleIndent(std::string_view message, float maxWidth);
 u32 getStateColor(FileState state);
 // Draws the selection and the scroll bar. drawRow gets the index and the y of each row.
 template <typename DrawRow>
