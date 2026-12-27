@@ -16,6 +16,22 @@ Editing files is not possible yet.
 - **Current:** Nintendo 3DS.
 - **Planned:** Switch, phone, tablet and PC.
 
+## Planned: a central server
+
+Not built yet. The idea is that one computer that is always on, such as a mini PC, is the only one that the client connects to, and gives access to the repos of the others:
+
+```text
+3DS, phone...  --Tailscale-->  mini PC  --local network-->  laptop
+                                        --local network-->  desktop
+```
+
+- Each computer keeps running its own server and is the only one that touches its repos. The central one passes the requests on, over an encrypted connection.
+- The client needs one connection and one key, and only the central computer needs Tailscale.
+- The central one remembers the last changes and history that it saw. When a computer is off, they can still be read, marked as old, but not committed.
+- It could turn on a computer that is off, with Wake-on-LAN.
+- It does not keep copies of the repos to commit on: the same work could then change in two places at once.
+- It would have access to every computer, and a copy of part of the code, so it is the one to protect the most.
+
 ## Structure
 
 - `server/`: TypeScript and Express service on Node that runs on the PC (Linux).
