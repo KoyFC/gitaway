@@ -9,6 +9,7 @@ import type { Device } from "#contexts/devices/domain/device.entity.js";
 import type { LanConfig } from "#utils/config.js";
 import { createApp, type Dependencies } from "#utils/create-app.js";
 import { createSecureServer } from "#utils/create-server.js";
+import { createResponder, DISCOVERY_LIMITS, DISCOVERY_PORT, openDiscovery } from "#utils/discovery.js";
 import { getPrivateNetworks, isHostOf, type Network } from "#utils/network.js";
 import { RateLimiter } from "#utils/rate-limiter.js";
 
@@ -28,6 +29,7 @@ export type LanOptions = {
   devices: Device[];
   dependencies: Dependencies;
   getNetworks?: () => Network[];
+  discovery?: { host: string; port: number };
   limits?: typeof LAN_LIMITS;
   checkIntervalMs?: number;
   log?: (message: string) => void;
@@ -40,7 +42,7 @@ type Endpoint = {
   problem?: string | undefined;
 };
 
-// Answers on the local network with TLS, while the interface has a private address. It
+// Answers on the local network, with discovery and TLS, while the interface has a private address. It
 // closes with the main server, and nothing that happens to it affects that one.
 export function startLanServer(mainServer: Server, options: LanOptions): void {
   const { lan, devices, dependencies, limits = LAN_LIMITS, log = console.log } = options;
@@ -55,6 +57,10 @@ export function startLanServer(mainServer: Server, options: LanOptions): void {
     isAllowedDevice: (device, req) => pskDevices.get(req.socket) === device,
   });
   const newConnections = new RateLimiter(limits.newConnectionsPerSecond);
+  const { discovery = { host: "0.0.0.0", port: DISCOVERY_PORT } } = options;
+  const respond = createResponder(devices, getNetworks, DISCOVERY_LIMITS);
+  // The discovery only says where TLS is while it is there
+  let isTcpListening = false;
 
   const tcp: Endpoint = {
     open(address, listening, failed) {
@@ -95,16 +101,30 @@ export function startLanServer(mainServer: Server, options: LanOptions): void {
       server.on("error", (error: NodeJS.ErrnoException) => {
         failed(`Local network: can't listen on TCP port ${port} (${error.code}). Trying again`);
       });
-      server.listen(port, address, () => listening(`Answering on the local network (${lan.interface}, TCP port ${port})`));
+      server.listen(port, address, () => {
+        isTcpListening = true;
+        listening(`Answering on the local network (${lan.interface}, TCP port ${port})`);
+      });
 
       return () => {
+        isTcpListening = false;
         server.close();
         // Also the ones that have not ended their handshake
         sockets.forEach((socket) => socket.destroy());
       };
     },
   };
-  const endpoints = [tcp];
+  const udp: Endpoint = {
+    open(_address, listening, failed) {
+      return openDiscovery(
+        discovery,
+        (packet, source) => (isTcpListening ? respond(packet, source, port) : undefined),
+        () => listening(`Devices can find this server on the local network (UDP port ${discovery.port})`),
+        (error) => failed(`Local network: can't listen on UDP port ${discovery.port} (${error.code}). Trying again`),
+      );
+    },
+  };
+  const endpoints = [tcp, udp];
 
   let current: string | undefined | null = null;
   function closeAll(): void {

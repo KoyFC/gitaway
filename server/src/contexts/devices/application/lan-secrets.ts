@@ -8,7 +8,7 @@ import type { Device } from "#contexts/devices/domain/device.entity.js";
 // could have a device send its key to them. keyHash alone is still not accepted by the API.
 
 const LABEL = "gitaway lan v1 ";
-const TAG_BYTES = 16;
+export const TAG_BYTES = 16;
 const PSK_IDENTITY_REGEX = /^[0-9a-f]{64}$/;
 
 function derive(keyHash: Buffer, label: string, ...data: Buffer[]): Buffer {
@@ -42,4 +42,31 @@ export function findPsk(devices: Device[], identity: string): { psk: Buffer; dev
   }
 
   return { psk: derivePsk(keyHash), ...(found && { device: found }) };
+}
+
+function getFindTag(keyHash: Buffer, nonce: Buffer): Buffer {
+  return derive(keyHash, "find", nonce).subarray(0, TAG_BYTES);
+}
+
+// The device that one of those tags asks for, if it is one of ours
+export function findDeviceByTag(devices: Device[], nonce: Buffer, tags: Buffer[]): Device | undefined {
+  let found: Device | undefined;
+  // Every tag with every device, so that the time doesn't say which one it was
+  for (const device of devices) {
+    const own = getFindTag(Buffer.from(device.keyHash, "hex"), nonce);
+    for (const tag of tags) {
+      if (timingSafeEqual(own, tag)) {
+        found = device;
+      }
+    }
+  }
+  return found;
+}
+
+// Shows a device that the answer to its query comes from who has its keyHash, and that the
+// port in it was not changed
+export function getHereTag(device: Device, nonce: Buffer, port: number): Buffer {
+  const portBytes = Buffer.alloc(2);
+  portBytes.writeUInt16BE(port);
+  return derive(Buffer.from(device.keyHash, "hex"), "here", nonce, portBytes).subarray(0, TAG_BYTES);
 }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
+import { createSocket } from "node:dgram";
 import { once } from "node:events";
 import type { RequestListener } from "node:http";
 import { type AddressInfo, connect as connectTcp, createServer as createTcpServer } from "node:net";
@@ -40,18 +41,28 @@ async function getFreePort(): Promise<number> {
   return port;
 }
 
+async function getFreeUdpPort(): Promise<number> {
+  const socket = createSocket("udp4").bind(0, "127.0.0.1");
+  await once(socket, "listening");
+  const { port } = socket.address();
+  socket.close();
+  return port;
+}
+
 // A main server with its local network one, as index.ts starts them
 async function start(options: Partial<LanOptions> = {}, listener: RequestListener = (_req, res) => res.end("main")) {
   const port = options.lan?.port ?? (await getFreePort());
   const messages: string[] = [];
   const main = createServer(listener).listen(0, "127.0.0.1");
   await once(main, "listening");
+  const discovery = options.discovery ?? { host: "127.0.0.1", port: await getFreeUdpPort() };
   startLanServer(main, {
     devices,
     dependencies,
     getNetworks: () => [NETWORK],
     limits: { ...LAN_LIMITS, newConnectionsPerSecond: { perSource: 100, total: 100 } },
     checkIntervalMs: 20,
+    discovery,
     log: (message) => messages.push(message),
     ...options,
     lan: { interface: "test0", port },
@@ -62,7 +73,7 @@ async function start(options: Partial<LanOptions> = {}, listener: RequestListene
     main.closeAllConnections();
   }
 
-  return { main, port, messages, close };
+  return { main, port, udpPort: discovery.port, messages, close };
 }
 
 async function until(condition: () => boolean): Promise<void> {
@@ -105,8 +116,11 @@ async function request(port: number, pskKey: string, bearer: string, options = {
 test("a device reaches the API with its key, and only with its own", { timeout: 10_000 }, async (t) => {
   const lan = await start();
   t.after(lan.close);
-  await until(() => lan.messages.length > 0);
-  assert.deepEqual(lan.messages, [`Answering on the local network (test0, TCP port ${lan.port})`]);
+  await until(() => lan.messages.length === 2);
+  assert.deepEqual([...lan.messages].sort(), [
+    `Answering on the local network (test0, TCP port ${lan.port})`,
+    `Devices can find this server on the local network (UDP port ${lan.udpPort})`,
+  ]);
 
   assert.equal(await request(lan.port, key, key), "200");
   assert.equal(await request(lan.port, otherKey, otherKey), "200");
@@ -182,10 +196,10 @@ test("it waits for the interface to have an address, and says it once", { timeou
   assert.deepEqual(lan.messages, ["Local network: waiting for test0 to have a private IPv4 address"]);
   assert.equal(await request(lan.port, key, key), "ECONNREFUSED");
   networks = [NETWORK];
-  await until(() => lan.messages.length === 2);
+  await until(() => lan.messages.length === 3);
   assert.equal(await request(lan.port, key, key), "200");
   networks = [];
-  await until(() => lan.messages.length === 3);
+  await until(() => lan.messages.length === 4);
   assert.equal(await request(lan.port, key, key), "ECONNREFUSED");
 });
 
@@ -204,12 +218,13 @@ test("a port in use is said once, leaves the main server working, and is tried a
   t.after(lan.close);
   await until(() => checks > 5);
 
-  assert.deepEqual(lan.messages, [`Local network: can't listen on TCP port ${port} (EADDRINUSE). Trying again`]);
+  const tcpMessages = () => lan.messages.filter((message) => message.includes("TCP"));
+  assert.deepEqual(tcpMessages(), [`Local network: can't listen on TCP port ${port} (EADDRINUSE). Trying again`]);
   const { port: mainPort } = lan.main.address() as AddressInfo;
   assert.equal(await (await fetch(`http://127.0.0.1:${mainPort}/`)).text(), "main");
 
   other.close();
-  await until(() => lan.messages.length === 2);
+  await until(() => tcpMessages().length === 2);
   assert.equal(await request(port, key, key), "200");
 });
 
@@ -256,4 +271,81 @@ test("closing the main server closes the other one and its connections", { timeo
 
   await Promise.all([once(pending.resume(), "close"), once(secure.resume(), "close")]);
   assert.equal(await request(lan.port, key, key), "ECONNREFUSED");
+});
+
+// The answer to a query sent from an address, or undefined if none comes
+async function ask(udpPort: number, query: Buffer, from = "127.0.0.2"): Promise<Buffer | undefined> {
+  const socket = createSocket("udp4").bind(0, from);
+  await once(socket, "listening");
+  const answer = once(socket, "message", { signal: AbortSignal.timeout(200) });
+  socket.send(query, udpPort, "127.0.0.1");
+  try {
+    return (await answer)[0] as Buffer;
+  } catch {
+    return undefined;
+  } finally {
+    socket.close();
+  }
+}
+
+function makeQuery(deviceKey: string): Buffer {
+  const nonce = randomBytes(16);
+  const tag = createHmac("sha256", hash(deviceKey)).update("gitaway lan v1 find").update(nonce).digest();
+  return Buffer.concat([Buffer.from("GTWY\x01\x01\x01\x00", "latin1"), nonce, tag.subarray(0, 16)]);
+}
+
+test("a device that asks for this server is told the port of TLS, and nobody else is", { timeout: 10_000 }, async (t) => {
+  const lan = await start();
+  t.after(lan.close);
+  await until(() => lan.messages.length === 2);
+
+  const answer = await ask(lan.udpPort, makeQuery(key));
+  assert.equal(answer?.length, 24);
+  assert.equal(answer.readUInt16BE(6), lan.port);
+  assert.equal(await ask(lan.udpPort, makeQuery(generateDeviceKey())), undefined);
+  assert.equal(await ask(lan.udpPort, makeQuery(key), "127.0.1.2"), undefined);
+});
+
+test("there is no answer while TLS can't listen", { timeout: 10_000 }, async (t) => {
+  const other = createTcpServer().listen(0, "127.0.0.1");
+  await once(other, "listening");
+  const { port } = other.address() as AddressInfo;
+  const lan = await start({ lan: { interface: "test0", port } });
+  t.after(() => {
+    lan.close();
+    other.close();
+  });
+  await until(() => lan.messages.length === 2);
+
+  assert.equal(await ask(lan.udpPort, makeQuery(key)), undefined);
+});
+
+test("a UDP port in use leaves TLS working, and is tried again", { timeout: 10_000 }, async (t) => {
+  const other = createSocket("udp4").bind(0, "127.0.0.1");
+  await once(other, "listening");
+  const { port } = other.address();
+  const lan = await start({ discovery: { host: "127.0.0.1", port } });
+  t.after(lan.close);
+  await until(() => lan.messages.length === 2);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+
+  assert.ok(lan.messages.includes(`Local network: can't listen on UDP port ${port} (EADDRINUSE). Trying again`));
+  assert.equal(lan.messages.length, 2);
+  assert.equal(await request(lan.port, key, key), "200");
+
+  other.close();
+  await until(() => lan.messages.length === 3);
+  assert.equal((await ask(port, makeQuery(key)))?.length, 24);
+});
+
+test("closing the main server closes the socket of the discovery", { timeout: 10_000 }, async () => {
+  const lan = await start();
+  await until(() => lan.messages.length === 2);
+
+  lan.close();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  const socket = createSocket("udp4").bind(lan.udpPort, "127.0.0.1");
+  await once(socket, "listening");
+  socket.close();
 });
