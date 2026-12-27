@@ -84,8 +84,32 @@ RequestWorker::~RequestWorker()
 void RequestWorker::start(const Connection& connection, const std::string& authKey, const std::string& target,
 	const std::string& etag, const std::string& body)
 {
+	replaceJob({connection, authKey, target, etag, body, {}});
+}
+
+void RequestWorker::search(const std::vector<std::string>& keys)
+{
+	replaceJob({{}, "", "", "", "", keys});
+}
+
+SearchState RequestWorker::getSearch()
+{
 	LightLock_Lock(&lock);
-	nextJob = {connection, authKey, target, etag, body};
+	SearchState result = searchState;
+	LightLock_Unlock(&lock);
+	return result;
+}
+
+void RequestWorker::replaceJob(Job job)
+{
+	LightLock_Lock(&lock);
+	const bool isSearch = !job.searchKeys.empty();
+	if (isSearch)
+	{
+		searchState = {};
+		searchState.found.resize(job.searchKeys.size());
+	}
+	nextJob = std::move(job);
 	isSent = false;
 	hasNextJob = thread != nullptr;
 	isCancelled = true;
@@ -95,6 +119,8 @@ void RequestWorker::start(const Connection& connection, const std::string& authK
 		error = RequestError::Console;
 		errorDetail = "thread";
 		isDone = true;
+		searchState.error = RequestError::Console;
+		searchState.isFinished = isSearch;
 	}
 	LightLock_Unlock(&lock);
 }
@@ -159,6 +185,11 @@ void RequestWorker::run()
 			continue;
 		}
 
+		if (!job.searchKeys.empty())
+		{
+			runSearch(job.searchKeys);
+			continue;
+		}
 		runJob(job);
 		LightLock_Lock(&lock);
 		// If not, nobody is waiting for it any more
@@ -168,6 +199,54 @@ void RequestWorker::run()
 	}
 	request.reset();
 	disconnectAll();
+}
+
+void RequestWorker::runSearch(const std::vector<std::string>& keys)
+{
+	// Tailscale uses Mbed TLS in its thread, and it has no locks, so it is left first
+	disconnectAll();
+	failureCount = 0;
+	std::vector<std::vector<Endpoint>> found(keys.size());
+	if (!network::isWifiConnected())
+		return publishSearch(found, RequestError::NoWifi, true);
+	if (!network::startSockets() || psa_crypto_init() != PSA_SUCCESS)
+		return publishSearch(found, RequestError::Console, true);
+
+	std::vector<Endpoint> destinations;
+	for (const uint32_t address : network::getBroadcastAddresses())
+		destinations.push_back({address, Discovery::PORT});
+
+	Discovery discovery;
+	const bool isStarted = discovery.start(keys, destinations, getTimeMs());
+	bool isSearching = isStarted;
+	while (isSearching && !isCancelled)
+	{
+		svcSleepThread(IDLE_WAIT_NS);
+		isSearching = discovery.update(getTimeMs());
+		publishSearch(discovery.getFound(), RequestError::None, false);
+	}
+	if (isCancelled)
+		return;
+	const bool hasFailed = !isStarted || discovery.hasSendFailed();
+	found = discovery.getFound();
+	found.resize(keys.size());
+	// The sockets may be left from before the Wi-Fi changed
+	if (hasFailed)
+	{
+		discovery.reset();
+		network::stopSockets();
+	}
+	publishSearch(found, hasFailed ? RequestError::Console : RequestError::None, true);
+}
+
+// Unless it has been replaced
+void RequestWorker::publishSearch(const std::vector<std::vector<Endpoint>>& found, RequestError result,
+	bool isFinished)
+{
+	LightLock_Lock(&lock);
+	if (!isCancelled)
+		searchState = {found, isFinished, result};
+	LightLock_Unlock(&lock);
 }
 
 void RequestWorker::waitWhileIdle()

@@ -33,6 +33,8 @@ struct Config
 
 // If not, it is in the local network and nothing encrypts the connection
 bool isTailscaleAddress(uint32_t address);
+// Reserved for private networks, so it can't be a server on the Internet
+bool isPrivateAddress(uint32_t address);
 // As in "100.64.0.1"
 std::string formatAddress(uint32_t address);
 

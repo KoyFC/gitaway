@@ -75,12 +75,6 @@ bool isValidKey(std::string_view key)
 	return true;
 }
 
-// Reserved for private networks, so it can't be a server on the Internet
-bool isPrivateAddress(uint32_t address)
-{
-	return address >> 24 == 10 || address >> 20 == 0xAC1 || address >> 16 == 0xC0A8;
-}
-
 // It is shown on screen, so it has to be text that can be drawn
 bool isValidName(std::string_view name)
 {
@@ -154,6 +148,11 @@ std::optional<std::string> addComputer(const Block& block, size_t number, Config
 }
 
 } // namespace
+
+bool isPrivateAddress(uint32_t address)
+{
+	return address >> 24 == 10 || address >> 20 == 0xAC1 || address >> 16 == 0xC0A8;
+}
 
 bool isTailscaleAddress(uint32_t address)
 {

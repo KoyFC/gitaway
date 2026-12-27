@@ -1,6 +1,7 @@
 #pragma once
 
 #include "connection.hpp"
+#include "discovery.hpp"
 #include "http_request.hpp"
 #include "lan_connection.hpp"
 #include "socket_stream.hpp"
@@ -11,6 +12,7 @@
 #include <atomic>
 #include <memory>
 #include <string>
+#include <vector>
 
 enum class RequestError
 {
@@ -39,8 +41,18 @@ enum class RequestPhase
 // Empty while requesting
 const char* getPhaseMessage(RequestPhase phase);
 
-// Makes the requests in another thread, because joining Tailscale and connecting
-// can take seconds. The main thread only calls these functions, and none of them
+// What a search of the local network has found so far
+struct SearchState
+{
+	// Where the computer of each key is, in the order of the keys
+	std::vector<std::vector<Endpoint>> found;
+	bool isFinished = false;
+	// NoWifi or Console, if it could not search
+	RequestError error = RequestError::None;
+};
+
+// Makes the requests and the searches in another thread, because joining Tailscale and
+// connecting can take seconds. The main thread only calls these functions, and none of them
 // waits for the network, except the destructor, which cancels everything first.
 class RequestWorker
 {
@@ -57,6 +69,11 @@ public:
 	// authKey is to join Tailscale the first time, and can be empty.
 	void start(const Connection& connection, const std::string& authKey, const std::string& target,
 		const std::string& etag, const std::string& body = "");
+	// Looks for the computers of the keys in the local network, after leaving Tailscale.
+	// It replaces the previous request, as start() does.
+	void search(const std::vector<std::string>& keys);
+	// Of the last search(), until the next one
+	SearchState getSearch();
 	// Discards the request and its response
 	void cancel();
 	bool isFinished();
@@ -82,9 +99,14 @@ private:
 		std::string target;
 		std::string etag;
 		std::string body;
+		// If there are any, it is a search, and the rest is not used
+		std::vector<std::string> searchKeys;
 	};
 
+	void replaceJob(Job job);
 	void run();
+	void runSearch(const std::vector<std::string>& keys);
+	void publishSearch(const std::vector<std::vector<Endpoint>>& found, RequestError result, bool isFinished);
 	void runJob(const Job& job);
 	void waitWhileIdle();
 	RequestError connect(const Connection& connection, const std::string& authKey);
@@ -103,13 +125,14 @@ private:
 	std::atomic<bool> isCancelled = false;
 	std::atomic<Phase> phase = Phase::Requesting;
 
-	// Protects these four
+	// Protects these five
 	LightLock lock;
 	Job nextJob;
 	bool hasNextJob = false;
 	bool isDone = false;
 	// Not in request, which is reset when it is cancelled
 	bool isSent = false;
+	SearchState searchState;
 
 	// Only for the other thread, or for both when it has finished
 	RequestError error = RequestError::None;

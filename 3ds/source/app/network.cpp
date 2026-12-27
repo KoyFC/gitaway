@@ -2,6 +2,8 @@
 
 #include <3ds.h>
 
+#include <arpa/inet.h>
+
 #include <cstdlib>
 #include <malloc.h>
 
@@ -59,6 +61,18 @@ bool startSockets()
 		return false;
 	}
 	return true;
+}
+
+std::vector<uint32_t> getBroadcastAddresses()
+{
+	std::vector<uint32_t> addresses = {0xFFFFFFFF};
+	// Some routers only pass the one of the subnet
+	in_addr ip = {};
+	in_addr netmask = {};
+	in_addr broadcast = {};
+	if (SOCU_GetIPInfo(&ip, &netmask, &broadcast) == 0 && broadcast.s_addr != 0 && broadcast.s_addr != 0xFFFFFFFF)
+		addresses.push_back(ntohl(broadcast.s_addr));
+	return addresses;
 }
 
 void stopSockets()

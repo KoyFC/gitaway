@@ -6,6 +6,7 @@ void testCommitList();
 void testConfig();
 void testConventionalCommit();
 void testDiffCache();
+void testDiscovery();
 void testDnsQuery();
 void testHttpRequest();
 void testKeptRepos();
@@ -26,6 +27,7 @@ int main()
 	testConfig();
 	testConventionalCommit();
 	testDiffCache();
+	testDiscovery();
 	testDnsQuery();
 	testHttpRequest();
 	testKeptRepos();
