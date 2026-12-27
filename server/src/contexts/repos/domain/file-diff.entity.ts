@@ -13,4 +13,6 @@ export type FileDiff = {
   // Empty if the content is the same: pure renames, mode changes and empty files.
   patch: string | null;
   truncated: boolean;
+  // As in the status
+  version: string;
 }

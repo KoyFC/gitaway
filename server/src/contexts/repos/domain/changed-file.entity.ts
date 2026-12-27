@@ -7,13 +7,18 @@ export type FileState =
   | "untracked"
   | "conflicted";
 
+export type BlockedCode = "conflicts" | "not-supported" | "only-copy" | "filtered-file";
+
 export type ChangedFile = {
   path: string;
   // Only for renamed files
   oldPath?: string;
-  // null if there is nothing to see on that side
-  staged: FileState | null;
-  unstaged: FileState | null;
+  // Compared with the last commit
+  status: FileState;
+  // Sent back to commit what was seen, and not something newer. No two files share it.
+  version: string;
+  // Why it can't be committed, or null if it can
+  blocked: BlockedCode | null;
 }
 
 export type RepoStatus = {
@@ -22,4 +27,6 @@ export type RepoStatus = {
   // All the changed files, also the ones cut from the list
   total: number;
   truncated: boolean;
+  // The last commit and the branch, where the next one would go
+  snapshot: string;
 }

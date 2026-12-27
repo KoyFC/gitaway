@@ -95,7 +95,6 @@ private:
 	ListView fileView;
 
 	FileDiff diff;
-	bool isStagedSide = false;
 	Patch patch;
 	// With decimals, so that the circle pad can move slowly
 	float topLine = 0.0f;

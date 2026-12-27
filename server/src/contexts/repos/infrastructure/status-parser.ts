@@ -8,13 +8,26 @@ export type Change = {
   type: "file" | "symlink" | "submodule";
 }
 
+// What git has for a tracked file, in HEAD and in the index
+export type EntryObjects = {
+  codes: string;
+  headMode: string;
+  indexMode: string;
+  headOid: string;
+  indexOid: string;
+}
+
 export type StatusEntry = {
   path: string;
   staged: Change | null;
   unstaged: Change | null;
+  // null for untracked and conflicted files
+  objects: EntryObjects | null;
 }
 
 export type ParsedStatus = {
+  // The commit that is checked out, or null without commits
+  head: string | null;
   branch: string | null;
   entries: StatusEntry[];
 }
@@ -37,15 +50,19 @@ export function parseStatus(output: Buffer): ParsedStatus {
   // Every entry ends with NUL, so what comes after the last one is empty or was cut
   tokens.pop();
 
+  let head: string | null = null;
   let branch: string | null = null;
   const entries = new Map<string, StatusEntry>();
 
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i] ?? "";
 
-    if (token.startsWith("# branch.head ")) {
-      const head = token.slice("# branch.head ".length);
-      branch = head === "(detached)" ? null : head;
+    if (token.startsWith("# branch.oid ")) {
+      const oid = token.slice("# branch.oid ".length);
+      head = oid === "(initial)" ? null : oid;
+    } else if (token.startsWith("# branch.head ")) {
+      const name = token.slice("# branch.head ".length);
+      branch = name === "(detached)" ? null : name;
     } else if (token.startsWith("1 ")) {
       const { fields, path } = splitFields(token, 8);
       entries.set(path, parseChanged(path, fields));
@@ -59,16 +76,16 @@ export function parseStatus(output: Buffer): ParsedStatus {
       entries.set(path, parseChanged(path, fields, oldPath));
     } else if (token.startsWith("u ")) {
       const { path } = splitFields(token, 10);
-      entries.set(path, { path, staged: null, unstaged: { state: "conflicted", type: "file" } });
+      entries.set(path, { path, staged: null, unstaged: { state: "conflicted", type: "file" }, objects: null });
     } else if (token.startsWith("? ")) {
       const path = token.slice(2);
       // A file deleted only from the index appears twice: as deleted and as untracked
-      const staged = entries.get(path)?.staged ?? null;
-      entries.set(path, { path, staged, unstaged: { state: "untracked", type: "file" } });
+      const { staged = null, objects = null } = entries.get(path) ?? {};
+      entries.set(path, { path, staged, unstaged: { state: "untracked", type: "file" }, objects });
     }
   }
 
-  return { branch, entries: [...entries.values()] };
+  return { head, branch, entries: [...entries.values()] };
 }
 
 function splitFields(token: string, count: number): { fields: string[]; path: string } {
@@ -77,14 +94,16 @@ function splitFields(token: string, count: number): { fields: string[]; path: st
   return { fields: parts.slice(0, count), path: parts.slice(count).join(" ") };
 }
 
-// Fields: <type> <XY> <sub> <mode in HEAD> <mode in index> <mode in worktree> ...
+// Fields: <type> <XY> <sub> <mode in HEAD> <mode in index> <mode in worktree>
+// <object in HEAD> <object in index>
 function parseChanged(path: string, fields: string[], oldPath?: string): StatusEntry {
-  const [, codes = "..", , headMode = "", indexMode = "", worktreeMode = ""] = fields;
+  const [, codes = "..", , headMode = "", indexMode = "", worktreeMode = "", headOid = "", indexOid = ""] = fields;
 
   return {
     path,
     staged: parseChange(codes.charAt(0), [headMode, indexMode], oldPath),
     unstaged: parseChange(codes.charAt(1), [indexMode, worktreeMode], oldPath),
+    objects: { codes, headMode, indexMode, headOid, indexOid },
   };
 }
 
@@ -94,10 +113,11 @@ function parseChange(code: string, modes: string[], oldPath?: string): Change | 
   }
 
   const change: Change = { state: STATES[code] ?? "modified", type: "file" };
-  if (modes.includes(SYMLINK_MODE)) {
-    change.type = "symlink";
-  } else if (modes.includes(SUBMODULE_MODE)) {
+  // A link replaced by a repo has both, and it must be treated as a repo
+  if (modes.includes(SUBMODULE_MODE)) {
     change.type = "submodule";
+  } else if (modes.includes(SYMLINK_MODE)) {
+    change.type = "symlink";
   }
   // In "RM" only the staged side is a rename
   if (change.state === "renamed" && oldPath !== undefined) {

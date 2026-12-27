@@ -32,10 +32,9 @@ export class RepoController {
   async getDiff(req: Request, res: Response) {
     const id = parseRepoId(req.query.repo);
     const path = parsePath(req.query.path);
-    const staged = parseStaged(req.query.staged);
 
     try {
-      res.json(await this.repoService.getDiff(id, path, staged));
+      res.json(await this.repoService.getDiff(id, path));
     } catch (error) {
       handleServiceError(error, res);
     }
@@ -54,13 +53,6 @@ function parsePath(value: unknown): string {
     throw new HttpError(400, "path must be a path from /api/status");
   }
   return value;
-}
-
-function parseStaged(value: unknown): boolean {
-  if (value !== undefined && value !== "true" && value !== "false") {
-    throw new HttpError(400, 'staged must be "true" or "false"');
-  }
-  return value === "true";
 }
 
 // The only place that knows which HTTP status each service error means.

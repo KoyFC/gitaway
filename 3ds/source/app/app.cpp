@@ -121,7 +121,7 @@ std::string getStatusMessage(int status, const std::string& serverMessage, bool 
 		return "The server rejected the key. Check \"key\" in config.txt, and that the server was restarted "
 			"after adding the device.";
 	case 404:
-		return isDiff ? "The file has no changes on this side any more. Go back to the list."
+		return isDiff ? "The file has no changes any more. Go back to the list."
 			: "The repo was not found. Go back and reload the list.";
 	case 504:
 		return "Git took too long on the PC. Try again in a moment.";
@@ -173,6 +173,21 @@ std::string_view getStateLetter(FileState state)
 		return "U";
 	default:
 		return "?";
+	}
+}
+
+u32 getStateColor(FileState state)
+{
+	switch (state)
+	{
+	case FileState::Added:
+	case FileState::Untracked:
+		return color::STAGED;
+	case FileState::Deleted:
+	case FileState::Conflicted:
+		return color::REMOVED;
+	default:
+		return color::UNSTAGED;
 	}
 }
 
@@ -444,7 +459,7 @@ std::string App::getTarget() const
 	case Screen::Files:
 		return statusTarget(getRepo().id);
 	case Screen::Diff:
-		return diffTarget(getRepo().id, getFile().path, isStagedSide);
+		return diffTarget(getRepo().id, getFile().path);
 	default:
 		return reposTarget();
 	}
@@ -521,7 +536,6 @@ void App::openSelected()
 	else
 	{
 		screen = Screen::Diff;
-		isStagedSide = !getFile().unstaged;
 		topLine = 0.0f;
 		leftColumn = 0.0f;
 	}
@@ -530,15 +544,6 @@ void App::openSelected()
 
 void App::updateDiff(const Input& input)
 {
-	const ChangedFile& file = getFile();
-	if ((input.down & KEY_Y) && file.staged && file.unstaged)
-	{
-		isStagedSide = !isStagedSide;
-		topLine = 0.0f;
-		leftColumn = 0.0f;
-		return load();
-	}
-
 	float lines = -getCircleSpeed(input.circle.dy) * CIRCLE_LINES_PER_FRAME;
 	float columns = getCircleSpeed(input.circle.dx) * CIRCLE_COLUMNS_PER_FRAME;
 	// Not KEY_UP and the rest, because they include the circle pad
@@ -628,13 +633,7 @@ void App::drawFileDetails() const
 	float y = ui::drawParagraph(file.path, 24.0f, 60.0f, ui::BODY, color::TEXT, width, 5) + 4.0f;
 	if (file.oldPath)
 		y = ui::drawParagraph("Before: " + *file.oldPath, 24.0f, y, ui::BODY, color::MUTED, width, 2) + 4.0f;
-	if (file.staged)
-	{
-		ui::drawText(std::string("Staged: ") + getStateName(*file.staged), 24.0f, y, ui::BODY, color::STAGED);
-		y += 16.0f;
-	}
-	if (file.unstaged)
-		ui::drawText(std::string("Not staged: ") + getStateName(*file.unstaged), 24.0f, y, ui::BODY, color::UNSTAGED);
+	ui::drawText(std::string("Change: ") + getStateName(file.status), 24.0f, y, ui::BODY, getStateColor(file.status));
 
 	if (repoStatus.truncated)
 	{
@@ -710,20 +709,15 @@ void App::drawFileList() const
 	drawBar(getRepo().name, std::to_string(repoStatus.total) + (repoStatus.total == 1 ? " file" : " files"));
 	drawList(fileView, [this](size_t index, float y) {
 		const ChangedFile& file = repoStatus.files[index];
-		const float stagedX = ui::BOTTOM_WIDTH - 46.0f;
-		const float unstagedX = ui::BOTTOM_WIDTH - 28.0f;
-		ui::drawTextCut(file.path, MARGIN, y + 4.0f, ui::BODY, color::TEXT, stagedX - 2.0f * MARGIN, ui::Cut::Start);
-		if (file.staged)
-			ui::drawText(getStateLetter(*file.staged), stagedX, y + 4.0f, ui::BODY, color::STAGED);
-		if (file.unstaged)
-			ui::drawText(getStateLetter(*file.unstaged), unstagedX, y + 4.0f, ui::BODY, color::UNSTAGED);
+		const float stateX = ui::BOTTOM_WIDTH - 28.0f;
+		ui::drawTextCut(file.path, MARGIN, y + 4.0f, ui::BODY, color::TEXT, stateX - 2.0f * MARGIN, ui::Cut::Start);
+		ui::drawText(getStateLetter(file.status), stateX, y + 4.0f, ui::BODY, getStateColor(file.status));
 	});
 	drawFooter("A Open   B Back   X Reload   L/R Page", hasRefreshFailed);
 }
 
 void App::drawDiffDetails() const
 {
-	const ChangedFile& file = getFile();
 	const float width = ui::BOTTOM_WIDTH - 2.0f * MARGIN;
 	drawBar(getRepo().name);
 
@@ -731,11 +725,8 @@ void App::drawDiffDetails() const
 	if (diff.oldPath)
 		y = ui::drawParagraph("Before: " + *diff.oldPath, MARGIN, y, ui::SMALL, color::MUTED, width, 2) + 2.0f;
 
-	const std::string side = std::string(isStagedSide ? "Staged: " : "Not staged: ") + getStateName(diff.status);
-	ui::drawText(side, MARGIN, y, ui::BODY, isStagedSide ? color::STAGED : color::UNSTAGED);
-	y += 16.0f;
-	if (file.staged && file.unstaged)
-		ui::drawText(isStagedSide ? "Y  See what is not staged" : "Y  See what is staged", MARGIN, y, ui::BODY, color::ACCENT);
+	const std::string change = std::string("Change: ") + getStateName(diff.status);
+	ui::drawText(change, MARGIN, y, ui::BODY, getStateColor(diff.status));
 
 	if (diff.truncated)
 		ui::drawParagraph("Incomplete: the end of the diff, or of some long lines, is missing.", MARGIN, 144.0f,

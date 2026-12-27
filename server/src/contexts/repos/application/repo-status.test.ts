@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { GitRunner } from "#contexts/repos/infrastructure/git-runner.js";
@@ -23,12 +23,21 @@ async function getId(name: string): Promise<string> {
 async function getStatus(name: string) {
   const { status, body } = await get("/api/status", { repo: await getId(name) });
   assert.equal(status, 200);
+  assert.match(body.snapshot, /^[0-9a-f]{32}$/);
   return body;
 }
 
-test("staged, unstaged and untracked changes are told apart", async () => {
+// The files without their version, which changes in every run
+function withoutVersions(files: { version: string }[]) {
+  return files.map(({ version, ...file }) => {
+    assert.match(version, /^[0-9a-f]{16}$/);
+    return file;
+  });
+}
+
+test("each file has one status, compared with the last commit", async () => {
   const repo = new TestRepo(join(root, "changes"));
-  for (const name of ["both", "staged", "unstaged", "deleted", "deleted-staged", "kept", "old name", "same"]) {
+  for (const name of ["both", "staged", "unstaged", "deleted", "deleted-staged", "kept", "old name", "same", "lost"]) {
     repo.write(`${name}.txt`, `content of ${name}\n`);
   }
   repo.write(".gitignore", "ignored.txt\n");
@@ -45,38 +54,51 @@ test("staged, unstaged and untracked changes are told apart", async () => {
   rmSync(join(repo.path, "deleted.txt"));
   repo.write("folder/new file.txt", "new\n");
   repo.write("ignored.txt", "secret\n");
+  repo.write("added.txt", "added\n");
+  repo.git("add", "added.txt");
+  repo.write("added.txt", "changed again\n");
+  repo.write("lost.txt", "1\n");
+  repo.git("add", "lost.txt");
+  rmSync(join(repo.path, "lost.txt"));
 
   const body = await getStatus("changes");
 
   assert.equal(body.branch, "main");
-  assert.equal(body.total, 8);
+  assert.equal(body.total, 10);
   assert.equal(body.truncated, false);
+  assert.equal(new Set(body.files.map(({ version }: any) => version)).size, 10);
   assert.deepEqual(
-    Object.fromEntries(body.files.map(({ path, ...rest }: { path: string }) => [path, rest])),
+    Object.fromEntries(withoutVersions(body.files).map(({ path, ...rest }: any) => [path, rest])),
     {
-      "both.txt": { staged: "modified", unstaged: "modified" },
-      "staged.txt": { staged: "modified", unstaged: null },
-      "unstaged.txt": { staged: null, unstaged: "modified" },
-      "deleted.txt": { staged: null, unstaged: "deleted" },
-      "deleted-staged.txt": { staged: "deleted", unstaged: null },
-      "kept.txt": { staged: "deleted", unstaged: "untracked" },
-      "ñandú nuevo.txt": { oldPath: "old name.txt", staged: "renamed", unstaged: null },
-      "folder/new file.txt": { staged: null, unstaged: "untracked" },
+      "both.txt": { status: "modified", blocked: null },
+      "staged.txt": { status: "modified", blocked: null },
+      "unstaged.txt": { status: "modified", blocked: null },
+      "deleted.txt": { status: "deleted", blocked: null },
+      "deleted-staged.txt": { status: "deleted", blocked: null },
+      "kept.txt": { status: "modified", blocked: null },
+      "folder/new file.txt": { status: "untracked", blocked: null },
+      "added.txt": { status: "added", blocked: null },
+      "ñandú nuevo.txt": { oldPath: "old name.txt", status: "renamed", blocked: null },
+      "lost.txt": { status: "deleted", blocked: "only-copy" },
     },
   );
 });
 
 test("repos without commits", async () => {
   const repo = new TestRepo(join(root, "no-commits"));
-  assert.deepEqual(await getStatus("no-commits"), { branch: "main", files: [], total: 0, truncated: false });
+  const { snapshot, ...empty } = await getStatus("no-commits");
+  assert.deepEqual(empty, { branch: "main", files: [], total: 0, truncated: false });
 
   repo.write("a.txt", "a\n");
   repo.git("add", "a.txt");
   repo.write("b.txt", "b\n");
 
-  assert.deepEqual((await getStatus("no-commits")).files, [
-    { path: "a.txt", staged: "added", unstaged: null },
-    { path: "b.txt", staged: null, unstaged: "untracked" },
+  const body = await getStatus("no-commits");
+  // Nothing that the next commit would follow has changed
+  assert.equal(body.snapshot, snapshot);
+  assert.deepEqual(withoutVersions(body.files), [
+    { path: "a.txt", status: "added", blocked: null },
+    { path: "b.txt", status: "untracked", blocked: null },
   ]);
 });
 
@@ -92,7 +114,58 @@ test("conflicts", async () => {
   repo.commitAll();
   assert.throws(() => repo.git("merge", "other"));
 
-  assert.deepEqual((await getStatus("conflict")).files, [{ path: "a.txt", staged: null, unstaged: "conflicted" }]);
+  const { files } = await getStatus("conflict");
+  assert.deepEqual(withoutVersions(files), [{ path: "a.txt", status: "conflicted", blocked: "conflicts" }]);
+});
+
+test("files that can't be committed from the console say why", async () => {
+  const repo = new TestRepo(join(root, "blocked"));
+  repo.write(".gitattributes", "*.lfs filter=lfs\n*.raw -filter\n");
+  repo.write("gone.lfs", "gone\n");
+  repo.write("b.txt", "1\n2\n3\n4\n5\n");
+  repo.commitAll();
+  rmSync(join(repo.path, "gone.lfs"));
+  repo.write("new.lfs", "new\n");
+  repo.write("new.raw", "new\n");
+  writeFileSync(Buffer.concat([Buffer.from(`${repo.path}/a`), Buffer.from([0xf1]), Buffer.from("o.txt")]), "a\n");
+  const nested = new TestRepo(join(repo.path, "nested"));
+  nested.write("c.txt", "c\n");
+  nested.commitAll();
+  repo.git("mv", "b.txt", "moved.lfs");
+  const added = new TestRepo(join(repo.path, "submodule"));
+  added.write("d.txt", "d\n");
+  added.commitAll();
+  repo.git("add", "submodule");
+  renameSync(join(repo.path, ".gitattributes"), join(temp.path, "attributes"));
+  renameSync(join(temp.path, "attributes"), join(repo.path, ".gitattributes"));
+  repo.write("intended.txt", "x\ny\nz\n");
+  repo.write("source.txt", "1\n");
+
+  const { files } = await getStatus("blocked");
+  assert.deepEqual(Object.fromEntries(files.map(({ path, blocked }: any) => [path, blocked])), {
+    "a\ufffdo.txt": "not-supported",
+    "gone.lfs": null,
+    "intended.txt": null,
+    "moved.lfs": "filtered-file",
+    "nested/": "not-supported",
+    "new.lfs": "filtered-file",
+    "new.raw": null,
+    "source.txt": null,
+    "submodule": "not-supported",
+  });
+});
+
+test("a rename made with git add -N is left to the PC", async () => {
+  const repo = new TestRepo(join(root, "intent"));
+  repo.write("old.txt", "1\n2\n3\n4\n5\n");
+  repo.commitAll();
+  renameSync(join(repo.path, "old.txt"), join(repo.path, "new.txt"));
+  repo.git("add", "-N", "new.txt");
+
+  const { files } = await getStatus("intent");
+  assert.deepEqual(withoutVersions(files), [
+    { path: "new.txt", oldPath: "old.txt", status: "renamed", blocked: "not-supported" },
+  ]);
 });
 
 test("long lists are cut and say so", async () => {

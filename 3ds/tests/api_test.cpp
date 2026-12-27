@@ -10,8 +10,7 @@ void testTargets()
 	CHECK(percentEncode("\u00f1\U0001F600") == "%C3%B1%F0%9F%98%80");
 	CHECK(percentEncode("\r\n") == "%0D%0A");
 	CHECK(statusTarget("3f9a") == "/api/status?repo=3f9a");
-	CHECK(diffTarget("3f9a", "src/a file.ts", true) == "/api/diff?repo=3f9a&path=src%2Fa%20file.ts&staged=true");
-	CHECK(diffTarget("3f9a", "a", false) == "/api/diff?repo=3f9a&path=a&staged=false");
+	CHECK(diffTarget("3f9a", "src/a file.ts") == "/api/diff?repo=3f9a&path=src%2Fa%20file.ts");
 }
 
 void testRepoList()
@@ -35,19 +34,18 @@ void testRepoStatus()
 {
 	RepoStatus status;
 	CHECK(parseRepoStatus(R"({"branch":null,"files":[
-		{"path":"a.ts","staged":"modified","unstaged":"deleted"},
-		{"path":"c.ts","oldPath":"b.ts","staged":"renamed","unstaged":null},
-		{"path":"d","staged":null,"unstaged":"untracked"},
-		{"path":"e","staged":null,"unstaged":"something new"}],"total":300,"truncated":true})", status));
+		{"path":"a.ts","status":"modified","blocked":null},
+		{"path":"c.ts","oldPath":"b.ts","status":"renamed"},
+		{"path":"d","status":"untracked"},
+		{"path":"e","status":"something new"}],"total":300,"truncated":true})", status));
 	CHECK(!status.branch);
 	CHECK(status.files.size() == 4 && status.total == 300 && status.truncated);
-	CHECK(status.files[0].staged == FileState::Modified && status.files[0].unstaged == FileState::Deleted);
-	CHECK(!status.files[0].oldPath);
-	CHECK(status.files[1].oldPath == "b.ts" && !status.files[1].unstaged);
-	CHECK(status.files[2].unstaged == FileState::Untracked && !status.files[2].staged);
-	CHECK(status.files[3].unstaged == FileState::Unknown);
+	CHECK(status.files[0].status == FileState::Modified && !status.files[0].oldPath);
+	CHECK(status.files[1].oldPath == "b.ts" && status.files[1].status == FileState::Renamed);
+	CHECK(status.files[2].status == FileState::Untracked);
+	CHECK(status.files[3].status == FileState::Unknown);
 	CHECK(!parseRepoStatus(R"({"branch":"main"})", status));
-	CHECK(!parseRepoStatus(R"({"files":[{"path":"a","staged":null,"unstaged":null}]})", status));
+	CHECK(!parseRepoStatus(R"({"files":[{"path":"a"}]})", status));
 }
 
 void testFileDiff()

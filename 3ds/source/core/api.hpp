@@ -50,9 +50,8 @@ struct ChangedFile
 	std::string path;
 	// Only for renamed files
 	std::optional<std::string> oldPath;
-	// Empty if there is nothing to see on that side
-	std::optional<FileState> staged;
-	std::optional<FileState> unstaged;
+	// Compared with the last commit
+	FileState status = FileState::Unknown;
 };
 
 struct RepoStatus
@@ -76,7 +75,7 @@ struct FileDiff
 
 std::string reposTarget();
 std::string statusTarget(const std::string& repoId);
-std::string diffTarget(const std::string& repoId, const std::string& path, bool staged);
+std::string diffTarget(const std::string& repoId, const std::string& path);
 
 // They return false if the response is not what the README says
 bool parseRepoList(std::string_view json, RepoList& out);

@@ -45,15 +45,6 @@ void readOptionalString(JsonReader& reader, std::optional<std::string>& out)
 		reader.readString(out.emplace());
 }
 
-void readOptionalState(JsonReader& reader, std::optional<FileState>& out)
-{
-	std::optional<std::string> text;
-	readOptionalString(reader, text);
-	out.reset();
-	if (text)
-		out = toFileState(*text);
-}
-
 bool readRepo(JsonReader& reader, Repo& repo)
 {
 	std::string key;
@@ -75,6 +66,8 @@ bool readRepo(JsonReader& reader, Repo& repo)
 bool readChangedFile(JsonReader& reader, ChangedFile& file)
 {
 	std::string key;
+	std::string text;
+	bool hasStatus = false;
 	reader.enterObject();
 	while (reader.nextKey(key))
 	{
@@ -82,14 +75,16 @@ bool readChangedFile(JsonReader& reader, ChangedFile& file)
 			reader.readString(file.path);
 		else if (key == "oldPath")
 			readOptionalString(reader, file.oldPath);
-		else if (key == "staged")
-			readOptionalState(reader, file.staged);
-		else if (key == "unstaged")
-			readOptionalState(reader, file.unstaged);
+		else if (key == "status")
+		{
+			hasStatus = true;
+			reader.readString(text);
+			file.status = toFileState(text);
+		}
 		else
 			reader.skipValue();
 	}
-	return !file.path.empty() && (file.staged || file.unstaged);
+	return !file.path.empty() && hasStatus;
 }
 
 } // namespace
@@ -104,10 +99,9 @@ std::string statusTarget(const std::string& repoId)
 	return "/api/status?repo=" + percentEncode(repoId);
 }
 
-std::string diffTarget(const std::string& repoId, const std::string& path, bool staged)
+std::string diffTarget(const std::string& repoId, const std::string& path)
 {
-	return "/api/diff?repo=" + percentEncode(repoId) + "&path=" + percentEncode(path)
-		+ "&staged=" + (staged ? "true" : "false");
+	return "/api/diff?repo=" + percentEncode(repoId) + "&path=" + percentEncode(path);
 }
 
 bool parseRepoList(std::string_view json, RepoList& out)

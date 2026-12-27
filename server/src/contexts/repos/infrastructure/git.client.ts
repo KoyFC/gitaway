@@ -7,6 +7,8 @@ import { parseStatus, type ParsedStatus } from "#contexts/repos/infrastructure/s
 const MAX_LINE_BYTES = 8192;
 const MAX_CONFIG_BYTES = 256 * 1024;
 const MAX_STATUS_BYTES = 16 * 1024 * 1024;
+// The paths of a whole list and the names of their filters
+const MAX_ATTR_BYTES = 1024 * 1024;
 // Much more than what we return, because long lines are cut after reading them
 const MAX_DIFF_BYTES = 4 * 1024 * 1024;
 
@@ -63,12 +65,19 @@ export class GitClient {
     return { ...parseStatus(stdout), truncated };
   }
 
-  // The paths must come from getStatus. A renamed file needs the old one too,
-  // or git shows it as a new file.
-  async getDiff(path: string, filePaths: string[], staged: boolean): Promise<ParsedDiff> {
-    const args = ["diff", ...(staged ? ["--cached"] : []), ...DIFF_OPTIONS, "--", ...filePaths];
+  // The path must come from getStatus. Compares the file on the disk with the last commit.
+  async getDiff(path: string, filePath: string): Promise<ParsedDiff> {
+    return this.runDiff(path, ["--literal-pathspecs", "diff", ...DIFF_OPTIONS, "HEAD", "--", filePath]);
+  }
 
-    return this.runDiff(path, args);
+  // Compares it with an object, for the files that git would not pair with the one of HEAD
+  async getBlobDiff(path: string, oid: string, filePath: string): Promise<ParsedDiff> {
+    return this.runDiff(path, ["--literal-pathspecs", "diff", ...DIFF_OPTIONS, oid, "--", filePath]);
+  }
+
+  // What git has, for a file that is not on the disk any more
+  async getIndexDiff(path: string, filePaths: string[]): Promise<ParsedDiff> {
+    return this.runDiff(path, ["--literal-pathspecs", "diff", "--cached", ...DIFF_OPTIONS, "--", ...filePaths]);
   }
 
   // git diff ignores untracked files, so they are compared with an empty one
@@ -98,6 +107,32 @@ export class GitClient {
     }
   }
 
+  // The paths that a filter would change when added, as Git LFS does
+  async getFilteredPaths(path: string, filePaths: string[]): Promise<Set<string>> {
+    if (filePaths.length === 0) {
+      return new Set();
+    }
+    const { stdout, truncated } = await this.runner.run(path, ["check-attr", "-z", "--stdin", "filter"], {
+      maxBytes: MAX_ATTR_BYTES,
+      input: filePaths.map((filePath) => `${filePath}\0`).join(""),
+    });
+    if (truncated) {
+      throw new Error("git check-attr was cut because of too much output");
+    }
+
+    // <path> NUL filter NUL <value> NUL, for each one
+    const fields = stdout.toString().split("\0");
+    const filtered = new Set<string>();
+    for (let i = 0; i + 2 < fields.length; i += 3) {
+      const value = fields[i + 2];
+      if (value !== "unspecified" && value !== "unset") {
+        filtered.add(fields[i] ?? "");
+      }
+    }
+
+    return filtered;
+  }
+
   private async runDiff(path: string, args: string[], okCodes: number[] = []): Promise<ParsedDiff> {
     const { stdout, truncated } = await this.runner.run(path, args, {
       maxBytes: MAX_DIFF_BYTES,
@@ -110,7 +145,8 @@ export class GitClient {
 
   // Filters (Git LFS, for example) are programs that git runs on the files
   // to compare them. There is no option to turn them all off, only one by one.
-  private async getDisabledFilters(path: string): Promise<[string, string][]> {
+  // With "required", git fails instead of storing a file without its filter.
+  private async getDisabledFilters(path: string, required = false): Promise<[string, string][]> {
     const { stdout, truncated } = await this.runner.run(
       path,
       ["config", "-z", "--name-only", "--get-regexp", "^filter\\."],
@@ -132,7 +168,7 @@ export class GitClient {
     return [...names].flatMap((name): [string, string][] => [
       [`filter.${name}.clean`, ""],
       [`filter.${name}.process`, ""],
-      [`filter.${name}.required`, "false"],
+      [`filter.${name}.required`, String(required)],
     ]);
   }
 }
