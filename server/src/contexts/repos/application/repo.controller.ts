@@ -1,7 +1,10 @@
 import type { Request, Response } from "express";
 import type { RepoService } from "#contexts/repos/application/repo.service.js";
 import {
+  CommitNotFoundError,
+  ContentNotLocalError,
   FileNotChangedError,
+  FileNotInCommitError,
   GitTimeoutError,
   RepoNotFoundError,
   UnsupportedFileNameError,
@@ -48,7 +51,7 @@ export function parseRepoId(value: unknown): string {
   return value;
 }
 
-function parsePath(value: unknown): string {
+export function parsePath(value: unknown): string {
   if (typeof value !== "string" || value === "") {
     throw new HttpError(400, "path must be a path from /api/status");
   }
@@ -58,7 +61,9 @@ function parsePath(value: unknown): string {
 // The only place that knows which HTTP status each service error means.
 // Anything else is rethrown, so the error middleware turns it into a 500.
 export function handleServiceError(error: unknown, res: Response): void {
-  if (error instanceof RepoNotFoundError || error instanceof FileNotChangedError) {
+  const isMissing = [RepoNotFoundError, FileNotChangedError, CommitNotFoundError, FileNotInCommitError, ContentNotLocalError]
+    .some((type) => error instanceof type);
+  if (isMissing && error instanceof Error) {
     res.status(404).json({ message: error.message });
     return;
   }

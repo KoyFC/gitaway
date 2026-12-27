@@ -13,7 +13,7 @@ const MAX_ATTR_BYTES = 1024 * 1024;
 const MAX_DIFF_BYTES = 4 * 1024 * 1024;
 
 // They fix the format, whatever the user's git settings are, and turn off external programs
-const DIFF_OPTIONS = [
+export const DIFF_OPTIONS = [
   "--no-ext-diff",
   "--no-textconv",
   "--no-color",

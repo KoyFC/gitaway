@@ -19,6 +19,28 @@ export class UnsupportedFileNameError extends Error {
   }
 }
 
+export class CommitNotFoundError extends Error {
+  constructor() {
+    super("Commit not found");
+    this.name = "CommitNotFoundError";
+  }
+}
+
+export class FileNotInCommitError extends Error {
+  constructor() {
+    super("The commit does not change this file");
+    this.name = "FileNotInCommitError";
+  }
+}
+
+// As in a partial clone, where git only downloads some files
+export class ContentNotLocalError extends Error {
+  constructor() {
+    super("The content of this file is not on the PC");
+    this.name = "ContentNotLocalError";
+  }
+}
+
 export class GitTimeoutError extends Error {
   constructor() {
     super("Git took too long to answer");

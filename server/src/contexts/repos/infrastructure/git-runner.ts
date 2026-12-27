@@ -18,6 +18,8 @@ export type GitOptions = {
   signal?: AbortSignal;
   // Finds the hooks of the repo instead of turning them off. Only to list them.
   keepHooksPath?: boolean;
+  // Reads the objects as they are, without the replacements of "git replace" or grafts
+  rawObjects?: boolean;
 }
 
 export type GitOutput = {
@@ -200,7 +202,7 @@ function hasCode(error: unknown, code: string): boolean {
   return error instanceof Error && "code" in error && error.code === code;
 }
 
-function buildEnv({ config = [], write, indexFile, keepHooksPath }: GitOptions): NodeJS.ProcessEnv {
+function buildEnv({ config = [], write, indexFile, keepHooksPath, rawObjects }: GitOptions): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
 
   // Inherited variables like GIT_DIR would point git to another repo
@@ -218,6 +220,11 @@ function buildEnv({ config = [], write, indexFile, keepHooksPath }: GitOptions):
   env.GIT_TERMINAL_PROMPT = "0";
   // A file called "*.ts" is just that file, not a pattern
   env.GIT_LITERAL_PATHSPECS = "1";
+  // Otherwise the history could show what was never committed
+  if (rawObjects) {
+    env.GIT_NO_REPLACE_OBJECTS = "1";
+    env.GIT_GRAFT_FILE = "/dev/null";
+  }
   if (indexFile !== undefined) {
     env.GIT_INDEX_FILE = indexFile;
   }

@@ -3,11 +3,14 @@ import { type AddressInfo, connect } from "node:net";
 import express from "express";
 import { DeviceAuthenticator } from "#contexts/devices/application/device.authenticator.js";
 import { generateDeviceKey, hashDeviceKey } from "#contexts/devices/application/device-key.js";
+import { HistoryController } from "#contexts/repos/application/history.controller.js";
+import { HistoryService } from "#contexts/repos/application/history.service.js";
 import { RepoController } from "#contexts/repos/application/repo.controller.js";
 import { RepoService } from "#contexts/repos/application/repo.service.js";
 import { RepoWriteController } from "#contexts/repos/application/repo-write.controller.js";
 import { RepoWriteService } from "#contexts/repos/application/repo-write.service.js";
 import { WriteQueue } from "#contexts/repos/application/write.queue.js";
+import { GitHistoryClient } from "#contexts/repos/infrastructure/git-history.client.js";
 import { GitClient } from "#contexts/repos/infrastructure/git.client.js";
 import { GitRunner } from "#contexts/repos/infrastructure/git-runner.js";
 import { GitWriteClient } from "#contexts/repos/infrastructure/git-write.client.js";
@@ -45,7 +48,9 @@ export async function startTestServer(roots: string[], gitRunner = new GitRunner
   const repoWriteService = new RepoWriteService(repoService, gitClient, writeClient, writeQueue);
   const repoWriteController = new RepoWriteController(repoWriteService);
 
-  const app = createApp(express(), { authenticator, repoController, repoWriteController });
+  const historyController = new HistoryController(new HistoryService(repoService, new GitHistoryClient(gitRunner)));
+
+  const app = createApp(express(), { authenticator, repoController, repoWriteController, historyController });
   const server = createServer(app).listen(0, "127.0.0.1");
   await once(server, "listening");
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
