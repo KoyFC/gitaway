@@ -4,10 +4,12 @@ A Nintendo 3DS homebrew app for checking and tweaking the code on your PC while 
 
 ## Current status
 
-You can view the changes in the repos of your PC on the 3DS, at home or away from it. The connection is encrypted with [Tailscale](https://tailscale.com). Everything is read-only for now.
+You can view the changes and the history of the repos of your PC on the 3DS, at home or away from it, and commit from it. The connection is encrypted with [Tailscale](https://tailscale.com). A device can only read until you [let it write](#letting-a-device-commit).
 
-- **Server:** lists repos, changed files and diffs.
-- **3DS client:** shows them, with colors for the added and removed lines.
+- **Server:** lists repos, changed files, diffs and past commits, and creates commits.
+- **3DS client:** shows them, with colors for the added and removed lines, and lets you choose what goes in a commit.
+
+Editing files is not possible yet.
 
 ## Platforms
 
@@ -21,7 +23,7 @@ You can view the changes in the repos of your PC on the 3DS, at home or away fro
 
 ## Requirements
 
-- **Server:** Node 24 or later, npm and git.
+- **Server:** Node 24 or later, npm and git. Committing needs a git with `git hook list` (tested with 2.56.1): with an older one, the app says to update git.
 - **3DS client:** devkitPro with devkitARM, libctru, citro2d, citro3d and the 3DS tools, with the `DEVKITPRO` and `DEVKITARM` variables set. The first build also needs git, curl, CMake and Internet access, to download [its libraries](#libraries-of-the-3ds-client).
 - **Connection:** a Tailscale account, with Tailscale running on the PC.
 
@@ -78,6 +80,16 @@ Repos are searched up to 4 levels below each root, including the ones inside oth
 
 The server listens on `127.0.0.1:8420`, so only the PC itself can reach it, and Tailscale brings the connections of the 3DS there. Leave it like that: with `GITAWAY_HOST` on any other address, the key and your code travel unencrypted. `GITAWAY_PORT` changes the port.
 
+### Letting a device commit
+
+A new device can only read. To let it commit, add `"write": true` to it and restart the server:
+
+```json
+{ "name": "3ds", "keyHash": "...", "write": true }
+```
+
+It applies to **every repo under `roots`**. To take it back, delete `"write": true` (or set it to `false`) and restart. Read [If you lose the console](#if-you-lose-the-console) before turning it on.
+
 ## Using the 3DS client
 
 You need a 3DS that can run homebrew. The console joins your Tailscale network as one more device, so it works at home and on any other Wi-Fi without changing anything. No port is opened in the router.
@@ -115,8 +127,8 @@ The PC has to be on and not sleeping. Don't use `tailscale funnel`, which would 
 
 ### On the SD card
 
-1. Copy `3ds/gitaway.3dsx` to `/3ds/gitaway/gitaway.3dsx`.
-2. Create `/3ds/gitaway/config.txt` with the Tailscale address of the PC and the two keys:
+1. Copy `3ds/gitaway.3dsx` to `/3ds/gitaway.3dsx`.
+2. Create the folder `/3ds/gitaway/` and in it `config.txt`, with the Tailscale address of the PC and the two keys:
 
    ```ini
    # The port is optional: 8420 by default
@@ -130,12 +142,19 @@ The PC has to be on and not sleeping. Don't use `tailscale funnel`, which would 
 
 ### If you lose the console
 
-The SD card has the key of the device and the identity of the console, both unencrypted. Whoever has them can read your repos while the PC is on, so revoke both:
+The SD card has the key of the device and the identity of the console, both unencrypted. Revoke both:
 
-1. In [Machines](https://console.tailscale.com/admin/machines), remove `gitaway-3ds`. It can't reach the PC any more.
-2. Delete the device from `~/.config/gitaway/config.json` and restart the server.
+1. First the key: delete the device from `~/.config/gitaway/config.json` and restart the server.
+2. Then the console: in [Machines](https://console.tailscale.com/admin/machines), remove `gitaway-3ds`. It can't reach the PC any more.
 
 To use it again, or another console, delete `/3ds/gitaway/tailscale.state` and repeat the steps with new keys.
+
+Until you revoke them, whoever has the SD card can, while the PC is on:
+
+- **With any key, also a read-only one:** read the changes of your repos and the whole history of the branch that is checked out in each one, including what was merged into it. That includes passwords or keys that were committed once and deleted in a later commit.
+- **With a key that can write:** also create commits with your name, from the changes that are already in your repos. They are signed if git signs your commits and the signing key is unlocked.
+
+A key that can write can't edit files, push, discard your changes on the disk or run your git hooks. It can replace [a version that you had added with git](#how-a-commit-works).
 
 ### What is exposed
 
@@ -147,26 +166,83 @@ The app writes the key only in a connection that is already open inside the encr
 
 ### Without Tailscale
 
-At home, the console can also connect directly to the PC, but **nothing is encrypted**: anyone in the same network could read the key and your code. If you accept it, start the server with `GITAWAY_HOST=<address of the PC>`, and use that address with `allow_http=yes` in `config.txt`. It only works with private addresses (`10.x.x.x`, `172.16.x.x` to `172.31.x.x` and `192.168.x.x`).
+At home, the console can also connect directly to the PC, but **nothing is encrypted**: anyone in the same network could read the key and your code, and use the key, to commit too if it can write. If you accept it, start the server with `GITAWAY_HOST=<address of the PC>`, and use that address with `allow_http=yes` in `config.txt`. It only works with private addresses (`10.x.x.x`, `172.16.x.x` to `172.31.x.x` and `192.168.x.x`).
 
 ### Controls
 
-| Button | Lists | Diff |
-| --- | --- | --- |
-| D-pad | Move | Scroll |
-| Circle pad | Move | Scroll faster |
-| L / R | Previous / next page | Previous / next page |
-| A | Open | |
-| B | Back, or cancel while loading | Back |
-| X | Reload, or try again after an error | Same |
-| Y | | Switch between staged and not staged |
-| START | Exit | Exit |
+A repo has two tabs, **Changes** and **History**. Press L or R, or touch a tab, to change between them. Each one keeps its place.
 
-You can also touch a row to select it, and touch it again to open it.
+In every screen, START exits. If you have a message that was not committed, or a commit whose result is not known, press it twice.
 
-The list of files and the diff reload by themselves every 5 seconds, without losing your place. On a slow network, or after an error, they wait longer, up to a minute. The list of repos only reloads with X.
+| Button | Repos | Changes | History | Files of a commit |
+| --- | --- | --- | --- | --- |
+| D-pad or circle pad, up and down | Move | Move | Move | Move |
+| D-pad or circle pad, left and right | Page | Page | Page | Page |
+| L / R | Page | Other tab | Other tab | |
+| A | Open the repo | Open the diff | Open the commit | Open the diff |
+| SELECT | | Check or uncheck (1) | | |
+| Y | | Commit (1) | | |
+| X | Reload | Reload | Reload | Reload |
+| B | | Back to the repos | Back to the repos | Back to the history |
 
-In the list of files, the green letter is what is staged and the orange one is what is not. They are the same letters as in `git status --short`. If a file has both, what is not staged opens first.
+(1) Only for a device that [can commit](#letting-a-device-commit).
+
+You can also touch a row to select it, and touch it again to open it. In Changes, touch the box of a file to check or uncheck it, or the first row to check or uncheck all of them.
+
+While something loads, B cancels it. After an error, X tries again, except when the server refuses a commit before the review ("Can't commit"): then B goes back.
+
+In a diff:
+
+| Button | Action |
+| --- | --- |
+| D-pad | Scroll |
+| Circle pad | Scroll faster |
+| L / R | Previous / next page |
+| SELECT | Check or uncheck the file, only in a diff of Changes (1) |
+| X | Reload |
+| B | Back |
+
+The list of changes and its diffs reload by themselves every 5 seconds, without losing your place. On a slow network, or after an error, they wait longer, up to a minute. The list of repos and the history only reload with X. The history also reloads when you come back to its tab after a new commit or a change of branch that the list of changes has seen.
+
+The letters in the lists are: `A` added, `M` modified, `D` deleted, `R` renamed, `T` type changed, `U` conflicted and `?` untracked. The history shows the newest commits first, and asks for older ones as you move down. If that fails, press Down to try again.
+
+### Committing
+
+Check the files that you want and press Y. The server first says if the repo allows a commit. Then the keyboard opens for the message, and you get a review. If a message was already kept for that repo, the review opens directly, and Y edits it:
+
+| Button | Review |
+| --- | --- |
+| A | Commit |
+| Y | Edit the message |
+| B | Back, keeping the message |
+
+While it commits, B cancels. If the answer is lost, or you cancel after it was sent, the app asks the server to stop the commit if it has not been made yet, and to say if it was:
+
+| Screen | Buttons |
+| --- | --- |
+| Committing | B: cancel |
+| Checking | B: stop checking |
+| Not known yet | X: check again. B: go back to the list; there, Y checks it again |
+| Result | A or B: close it |
+
+The app remembers an unanswered commit only while it is open. If you close it first, look at `git log` on the PC.
+
+### How a commit works
+
+- **What starts checked:** every file that can be committed. Your choice is kept, for each repo, while the app is open, and new files appear checked. There is one exception: after a list that was cut at 200 files, a file that was not in it appears unchecked if you had left any of that list unchecked, as it could have been hidden.
+- **What goes in:** the last commit plus the checked files, each one as it is on the disk. Git still converts line endings as your settings say.
+- **Unchecked files** are left as they are, also what git already had added for them. It does not go in the commit.
+- **A file that was already staged** (with `git add`) goes in as it is on the disk. If the staged version was different, git's staging area is updated to match the commit, and the server prints the id of the replaced version:
+
+  ```text
+  Replacing the staged version of "src/a file.ts" in website: 19d9cc8584ac2c7dcf57d2680375e80f099dc481
+  ```
+
+  In that repo, `git cat-file -p <id>` shows it, so `git cat-file -p <id> > recovered.txt` saves it. Git removes unused content after a while, usually two weeks or more, so don't wait.
+- **If something changed** since you saw it (a checked file, or the branch), the commit is not made. Check again.
+- **The message** is kept as you write it, except for spaces and empty lines that git removes. Lines that start with `#` are kept.
+- **Author and signature** come from your git settings. With `commit.gpgSign`, the commit is signed on the PC.
+- The server never pushes. It prints each commit with the device that made it, and the reflog of the branch has a `commit (gitaway ...)` entry.
 
 ### Limits
 
@@ -175,6 +251,24 @@ In the list of files, the green letter is what is staged and the orange one is w
 - Very big diffs and lines are cut by the server, and the app shows a warning.
 - Characters that are not in the font of the console, such as emojis, are shown as a replacement symbol.
 - Control characters are shown like in git: `^M` at the end of a line is a Windows line ending.
+- Only 200 files of a repo are listed (less with very long paths), and only listed files can be committed.
+- The history lists up to 500 commits. A message is shown up to what fits on the top screen, and a commit lists up to 200 files.
+- A message written on the console can have up to 500 characters. Messages are lost when the app closes, and so is what you had checked.
+- A commit can't be changed or undone from the console.
+
+A repo or a file can't be committed from the console in these cases. The app says why:
+
+- The repo has one of these hooks: `pre-commit`, `prepare-commit-msg`, `commit-msg`, `post-commit`, `reference-transaction` or `post-index-change`. gitaway doesn't run hooks.
+- A file uses a git filter, as with Git LFS.
+- The commit has to be signed and git can't do it within 30 seconds, for example because the key asks for its password on the PC.
+- The repo has a detached HEAD.
+- A merge, rebase, cherry-pick or revert is in progress, or a merge or squash is waiting for its message.
+- The repo has files with conflicts.
+- A submodule, or any repo inside the repo.
+- Another git is using the repo.
+- Git has the only copy of a file: it was added and then deleted from the disk.
+- A name that is not UTF-8.
+- Git has no name or email to commit with.
 
 ### Libraries of the 3DS client
 
@@ -198,15 +292,22 @@ GITAWAY=http://127.0.0.1:8420
 read -rs KEY  # paste the key and press Enter
 ```
 
-Errors are always `{ "message": "..." }`:
+Errors are `{ "message": "..." }`. Those of status 409, and the 403, also have a `code`.
 
 | Status | Meaning |
 | --- | --- |
-| 400 | A parameter is missing or not valid |
+| 400 | A parameter or the body is missing or not valid |
 | 401 | The key is missing or wrong |
-| 404 | The repo does not exist, or the file has no changes of that kind |
+| 403 | The device can only read (`read-only`) |
+| 404 | The repo, file or commit does not exist, or the route |
+| 409 | The commit was not made. See [the codes](#codes-of-a-refused-commit) |
+| 413 | The body is bigger than 32 KiB, sent in chunks, or in a request that can't have one |
 | 429 | Too many requests with a wrong key. See `Retry-After` |
-| 504 | Git took more than 10 seconds |
+| 500 | Something failed on the server. The detail is only in its console |
+| 503 | The server is busy with 4 requests. Try again |
+| 504 | Git took too long |
+
+Only `POST` requests have a body: a JSON object with `Content-Type: application/json`, of up to 32 KiB.
 
 ### `GET /api/health`
 
@@ -221,35 +322,46 @@ curl -H "Authorization: Bearer $KEY" "$GITAWAY/api/repos"
 ```
 
 ```json
-{ "repos": [{ "id": "3f9a1c0b72de", "name": "gitaway", "branch": "main" }], "truncated": false }
+{ "repos": [{ "id": "90fbbc34e82a", "name": "website", "branch": "main" }], "truncated": false, "canWrite": true }
 ```
 
 - `id`: identifies the repo in the other routes. It does not change unless the repo or its root is moved.
 - `name`: path from the root.
 - `branch`: `null` with a detached HEAD.
+- `canWrite`: if this device can commit.
 
 Repos that git cannot read are left out. The limit is 200 repos.
+
+The next examples use the id of a repo:
+
+```bash
+ID=90fbbc34e82a
+```
 
 ### `GET /api/status`
 
 ```bash
-curl -H "Authorization: Bearer $KEY" "$GITAWAY/api/status?repo=<id>"
+curl -H "Authorization: Bearer $KEY" "$GITAWAY/api/status?repo=$ID"
 ```
 
 ```json
 {
   "branch": "main",
   "files": [
-    { "path": "a.ts", "staged": "modified", "unstaged": "modified" },
-    { "path": "c.ts", "oldPath": "b.ts", "staged": "renamed", "unstaged": null },
-    { "path": "notes.txt", "staged": null, "unstaged": "untracked" }
+    { "path": "c.ts", "oldPath": "b.ts", "status": "renamed", "version": "e0a9db507b713b6b", "blocked": null },
+    { "path": "src/a file.ts", "status": "modified", "version": "6bbf6f9d6113bf62", "blocked": null },
+    { "path": "notes.txt", "status": "untracked", "version": "14777baca81af845", "blocked": null }
   ],
   "total": 3,
-  "truncated": false
+  "truncated": false,
+  "snapshot": "0d6be46dff75c2317f88437283de7d25"
 }
 ```
 
-`staged` and `unstaged` can be `added`, `modified`, `deleted`, `renamed`, `typechange` or `null`. `unstaged` can also be `untracked` or `conflicted`.
+- `status`: compared with the last commit: `added`, `modified`, `deleted`, `renamed`, `typechange`, `untracked` or `conflicted`.
+- `version`: changes when the file does. It is sent back to commit what was seen.
+- `blocked`: `null` if the file can be committed. Otherwise `conflicts`, `not-supported`, `only-copy` or `filtered-file`.
+- `snapshot`: the branch and its last commit, where a new commit would go.
 
 The limit is 200 files or 64 KiB. `total` also counts the files left out.
 
@@ -257,15 +369,15 @@ The limit is 200 files or 64 KiB. `total` also counts the files left out.
 
 ```bash
 curl -G -H "Authorization: Bearer $KEY" "$GITAWAY/api/diff" \
-  --data-urlencode "repo=<id>" \
-  --data-urlencode "path=src/a file.ts" \
-  --data-urlencode "staged=false"
+  --data-urlencode "repo=$ID" \
+  --data-urlencode "path=src/a file.ts"
 ```
 
 ```json
 {
   "path": "src/a file.ts",
   "status": "modified",
+  "version": "6bbf6f9d6113bf62",
   "kind": "text",
   "patch": "@@ -1 +1 @@\n-one\n+two\n",
   "truncated": false
@@ -273,21 +385,159 @@ curl -G -H "Authorization: Bearer $KEY" "$GITAWAY/api/diff" \
 ```
 
 - `path`: exactly as in `/api/status`. Only changed files can be read.
-- `staged`: `true` or `false` (default), to choose which of the two sides to see.
 - `oldPath`: only in renamed files.
 - `kind`: `text`, `binary`, `symlink`, `submodule` (any repo inside the repo) or `conflict`. Only `text` has a `patch`; the rest have `null`.
 - `patch`: unified diff from the first `@@`. It is empty if the content did not change, as in a pure rename.
 
 The limits are 64 KiB per patch and 1000 characters per line. Files over 16 MiB are reported as `binary`.
 
+### `GET /api/commit`
+
+Says if a commit can be made, before writing its message. Only for a device that can write.
+
+```bash
+SNAPSHOT=0d6be46dff75c2317f88437283de7d25  # from /api/status
+curl -H "Authorization: Bearer $KEY" "$GITAWAY/api/commit?repo=$ID&snapshot=$SNAPSHOT"
+```
+
+```json
+{ "branch": "main" }
+```
+
+### `POST /api/commit`
+
+```bash
+VERSION=6bbf6f9d6113bf62          # of each file, from /api/status
+OPERATION=$(openssl rand -hex 16)  # a new one for each commit
+curl -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" "$GITAWAY/api/commit" \
+  -d "{\"repo\":\"$ID\",\"snapshot\":\"$SNAPSHOT\",\"files\":[\"$VERSION\"],\"message\":\"Fix the greeting\",\"operation\":\"$OPERATION\"}"
+```
+
+With status 201:
+
+```json
+{ "hash": "d7761ad" }
+```
+
+- `files`: 1 to 200 different versions.
+- `message`: up to 4096 bytes. Line feeds are the only control characters allowed.
+- `operation`: 32 hexadecimal characters. Sending the same request again, as when the answer is lost, returns the commit already made instead of making another.
+
+### `POST /api/commit/cancel`
+
+Stops a commit if it has not been made, and says if it was.
+
+```bash
+curl -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" "$GITAWAY/api/commit/cancel" \
+  -d "{\"repo\":\"$ID\",\"operation\":\"$OPERATION\"}"
+```
+
+```json
+{ "hash": "d7761ad" }
+```
+
+`hash` is `null` if the commit was not made. After that, the server refuses that operation until it is restarted.
+
+### Codes of a refused commit
+
+| `code` | Why |
+| --- | --- |
+| `content-changed` | A file or the branch changed since it was seen |
+| `nothing-to-commit` | The files have no changes |
+| `has-hooks` | The repo has hooks |
+| `filtered-file` | A file uses a git filter |
+| `signing-failed` | The commit could not be signed |
+| `missing-identity` | Git has no name or email |
+| `detached-head` | The repo is not on a branch |
+| `in-progress` | A merge or a rebase, for example, is not over |
+| `conflicts` | There are files with conflicts |
+| `only-copy` | Git has the only copy of a file |
+| `repo-busy` | Another git is using the repo |
+| `too-many-files` | The status of the repo is too big to do it safely |
+| `not-supported` | Something that only the PC can commit, as a submodule |
+| `cancelled` | The commit was cancelled |
+| `git-failed` | Git could not do it |
+
+```json
+{ "message": "The branch changed since you saw it. Check it again", "code": "content-changed" }
+```
+
+### `GET /api/history`
+
+```bash
+curl -H "Authorization: Bearer $KEY" "$GITAWAY/api/history?repo=$ID"
+```
+
+```json
+{
+  "commits": [
+    { "hash": "d7761adf5f89910bbfd817d74da9e65f894c7862", "shortHash": "d7761ad", "date": "2026-12-27 18:07", "summary": "Fix the greeting", "author": "Ann Example" },
+    { "hash": "4f94e782e93876c22ef135bdae094d7f0dcf6194", "shortHash": "4f94e78", "date": "2026-12-27 18:07", "summary": "Add a note", "author": "Ann Example" },
+    { "hash": "38da6c348c4df4437da01b77957fa4ddb70949da", "shortHash": "38da6c3", "date": "2026-12-27 18:07", "summary": "Start the website", "author": "Ann Example" }
+  ],
+  "hasMore": false
+}
+```
+
+The commits of the branch that is checked out, newest first, 50 at a time. For the next ones, send the `hash` of the first commit and how many to skip (up to 100000), so that new commits don't move the pages:
+
+```bash
+curl -H "Authorization: Bearer $KEY" "$GITAWAY/api/history?repo=$ID&from=d7761adf5f89910bbfd817d74da9e65f894c7862&skip=50"
+```
+
+`date` is when the commit was written, in the time of the PC. `summary` and `author` are cut at 200 characters or less. Emails are never sent.
+
+### `GET /api/history/commit`
+
+```bash
+COMMIT=4f94e782e93876c22ef135bdae094d7f0dcf6194  # a full hash
+curl -H "Authorization: Bearer $KEY" "$GITAWAY/api/history/commit?repo=$ID&commit=$COMMIT"
+```
+
+```json
+{
+  "hash": "4f94e782e93876c22ef135bdae094d7f0dcf6194",
+  "shortHash": "4f94e78",
+  "date": "2026-12-27 18:07",
+  "summary": "Add a note",
+  "author": "Ann Example",
+  "body": "With a second paragraph.",
+  "messageTruncated": false,
+  "files": [{ "path": "old.txt", "status": "added" }],
+  "total": 1,
+  "truncated": false
+}
+```
+
+- `commit`: a full hash of the history of `HEAD`. Anything else is a 404.
+- `summary` and `body`: up to 4000 characters together. `messageTruncated` says if there was more.
+- `files`: compared with the first parent. The limit is 200 files or 64 KiB, and `total` counts all of them.
+
+### `GET /api/history/diff`
+
+```bash
+COMMIT=d7761adf5f89910bbfd817d74da9e65f894c7862
+curl -G -H "Authorization: Bearer $KEY" "$GITAWAY/api/history/diff" \
+  --data-urlencode "repo=$ID" \
+  --data-urlencode "commit=$COMMIT" \
+  --data-urlencode "path=src/a file.ts"
+```
+
+```json
+{ "path": "src/a file.ts", "status": "modified", "kind": "text", "patch": "@@ -1 +1 @@\n-one\n+two\n", "truncated": false }
+```
+
+As `/api/diff`, without `version`. `path` must be one of the files of that commit. In a partial clone, a file whose content is not on the PC is a 404, as nothing is downloaded.
+
 ### Good to know
 
-- Ignored files, such as a `.env` in `.gitignore`, are never shown. An untracked file that is not ignored is.
+- A device with `"write": true` can commit, so this is not a read-only server.
+- Ignored files, such as a `.env` in `.gitignore`, are not listed among the changes. An untracked file that is not ignored is. A file that was committed once can be read in the history, even if it is ignored or deleted now.
 - Git runs without external diffs, converters or filters. With Git LFS, some files may appear as modified when they are not.
 
 ## Similar projects
 
-- [Pocket Diff](https://github.com/hideuch/pocket-diff): views the PC's git diffs in a phone browser over Tailscale. gitaway differs in that its client is a 3DS app and in that, as a goal, it will also support editing files and running git operations.
+- [Pocket Diff](https://github.com/hideuch/pocket-diff): views the PC's git diffs in a phone browser over Tailscale. gitaway differs in that its client is a 3DS app, that it can commit, and in that, as a goal, it will also support editing files and more git operations.
 
 ## License
 
