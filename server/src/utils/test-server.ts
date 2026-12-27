@@ -50,7 +50,8 @@ export async function startTestServer(roots: string[], gitRunner = new GitRunner
 
   const historyController = new HistoryController(new HistoryService(repoService, new GitHistoryClient(gitRunner)));
 
-  const app = createApp(express(), { authenticator, repoController, repoWriteController, historyController });
+  const dependencies = { authenticator, repoController, repoWriteController, historyController };
+  const app = createApp(express(), dependencies);
   const server = createServer(app).listen(0, "127.0.0.1");
   await once(server, "listening");
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -76,5 +77,5 @@ export async function startTestServer(roots: string[], gitRunner = new GitRunner
     server.closeAllConnections();
   }
 
-  return { baseUrl, key, get, post, close, gitClient, repoService, repoWriteService, writeQueue, writeClient };
+  return { baseUrl, key, get, post, close, dependencies, gitClient, repoService, repoWriteService, writeQueue, writeClient };
 }

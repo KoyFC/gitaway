@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -52,4 +52,31 @@ test("the server needs at least one root, and it must be a folder", () => {
 
   writeFileSync(path, JSON.stringify({ roots: [path], devices: [] }));
   assert.throws(() => loadServerConfig(path), /not a folder/);
+});
+
+test("lan is optional, and needs the name of an interface", () => {
+  const parse = (lan: unknown) => parseConfig(JSON.stringify({ roots: [], devices: [], lan }));
+
+  assert.equal(parseConfig('{"roots":[],"devices":[]}').lan, undefined);
+  assert.deepEqual(parse({ interface: "wlan0" }).lan, { interface: "wlan0" });
+  assert.deepEqual(parse({ interface: "wlan0", port: 9000 }).lan, { interface: "wlan0", port: 9000 });
+  for (const lan of [null, true, "wlan0", {}, { interface: "" }, { interface: "wlan0", port: 0 },
+    { interface: "wlan0", port: "8421" }, { interface: "wlan0", port: 70_000 }]) {
+    assert.throws(() => parse(lan), /lan must be/, JSON.stringify(lan));
+  }
+});
+
+test("writing a config keeps what is not known", () => {
+  const path = join(dir, "kept.json");
+  const config = {
+    roots: [dir],
+    devices: [{ name: "3ds", keyHash: "a".repeat(64), write: true, note: "mine" }],
+    lan: { interface: "wlan0", later: 1 },
+    somethingElse: { a: [1] },
+  };
+  writeFileSync(path, JSON.stringify(config));
+
+  writeConfig(path, readConfig(path)!);
+
+  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), config);
 });

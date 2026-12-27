@@ -11,7 +11,11 @@ const BEARER_REGEX = /^Bearer +(\S+)$/i;
 // Rejects with 401 unless the request has a valid "Authorization: Bearer <key>" header,
 // or with 429 after too many failures. A valid key is always accepted, so that someone
 // in the same network can't lock the owner out.
-export function requireDevice(authenticator: DeviceAuthenticator, limiter = new FailedAttemptLimiter()) {
+export function requireDevice(
+  authenticator: DeviceAuthenticator,
+  limiter = new FailedAttemptLimiter(),
+  isAllowed: (device: Device, req: Request) => boolean = () => true,
+) {
   function reject(req: Request, res: Response, message: string): never {
     const waitSeconds = limiter.recordFailure(getClientAddress(req));
     if (waitSeconds > 0) {
@@ -28,7 +32,11 @@ export function requireDevice(authenticator: DeviceAuthenticator, limiter = new 
     }
 
     try {
-      res.locals.device = authenticator.authenticate(key);
+      const device = authenticator.authenticate(key);
+      if (!isAllowed(device, req)) {
+        throw new InvalidKeyError();
+      }
+      res.locals.device = device;
     } catch (error) {
       if (error instanceof InvalidKeyError) {
         reject(req, res, error.message);

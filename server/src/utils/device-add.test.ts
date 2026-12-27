@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -37,4 +37,20 @@ test("device:add rejects repeated and invalid names", () => {
   assert.equal(addDevice("two words").status, 1);
   assert.equal(addDevice().status, 1);
   assert.equal(readConfig(configPath)?.devices.length, 1);
+});
+
+test("device:add keeps the rest of the file", () => {
+  const before = {
+    roots: [dir],
+    devices: [{ name: "3ds", keyHash: "a".repeat(64), write: true }],
+    lan: { interface: "wlan0", port: 9000 },
+    somethingElse: true,
+  };
+  writeFileSync(configPath, JSON.stringify(before));
+
+  assert.equal(addDevice("phone").status, 0);
+
+  const after = JSON.parse(readFileSync(configPath, "utf8"));
+  assert.deepEqual({ ...after, devices: after.devices.slice(0, 1) }, before);
+  assert.equal(after.devices[1].name, "phone");
 });

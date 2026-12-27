@@ -16,6 +16,7 @@ import { isLoopback } from "#utils/client-address.js";
 import { getConfigPath, loadServerConfig } from "#utils/config.js";
 import { createApp } from "#utils/create-app.js";
 import { createServer } from "#utils/create-server.js";
+import { startLanServer } from "#utils/lan-server.js";
 
 const host = process.env.GITAWAY_HOST ?? "127.0.0.1";
 const port = Number(process.env.GITAWAY_PORT ?? 8420);
@@ -45,13 +46,17 @@ const repoWriteController = new RepoWriteController(repoWriteService);
 
 const historyController = new HistoryController(new HistoryService(repoService, new GitHistoryClient(gitRunner)));
 
-createApp(app, { authenticator, repoController, repoWriteController, historyController });
+const dependencies = { authenticator, repoController, repoWriteController, historyController };
+createApp(app, dependencies);
 
 if (!isLoopback(host)) {
   console.warn(`Without HTTPS, anyone in the network of ${host} could read the key and your code`);
 }
 
 // If listening fails, the error is thrown because nothing handles it
-createServer(app).listen(port, host, () => {
+const server = createServer(app).listen(port, host, () => {
   console.log(`API listening on http://${host}:${port}`);
+  if (config.lan) {
+    startLanServer(server, { lan: config.lan, devices: config.devices, dependencies });
+  }
 });
