@@ -57,6 +57,8 @@ private:
 	{
 		StreamResult read(char* data, size_t size) override;
 		StreamResult write(const char* data, size_t size) override;
+		// libts3ds says "try again" if lwIP queued the bytes but could not send them yet
+		bool isPendingWriteEmpty() const override { return false; }
 		ts3ds_conn* connection = nullptr;
 	};
 

@@ -11,6 +11,8 @@ constexpr uint64_t SEND_TIMEOUT_MS = 10'000;
 // The server allows 10 seconds for each git command, and a diff needs several.
 // With less time, its 504 would never arrive.
 constexpr uint64_t RESPONSE_TIMEOUT_MS = 30'000;
+// A write waits for its turn, and for a signature
+constexpr uint64_t WRITE_RESPONSE_TIMEOUT_MS = 60'000;
 constexpr uint64_t RECEIVE_TIMEOUT_MS = 15'000;
 
 constexpr size_t INITIAL_CAPACITY = 16 * 1024;
@@ -22,14 +24,17 @@ constexpr size_t MAX_ETAG_BYTES = 128;
 // So that a cancelled request ends soon
 constexpr int MAX_READS_PER_UPDATE = 8;
 
-std::string buildRequest(const Config& config, const std::string& target, const std::string& etag)
+std::string buildRequest(const Config& config, const std::string& target, const std::string& etag,
+	const std::string& body)
 {
-	return "GET " + target + " HTTP/1.1\r\n"
+	const bool isPost = !body.empty();
+	return std::string(isPost ? "POST " : "GET ") + target + " HTTP/1.1\r\n"
 		"Host: " + formatAddress(config.address) + ":" + std::to_string(config.port) + "\r\n"
 		"Authorization: Bearer " + config.key + "\r\n"
 		"Accept: application/json\r\n"
-		+ (etag.empty() ? "" : "If-None-Match: " + etag + "\r\n")
-		+ "\r\n";
+		+ (isPost ? "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n"
+			: etag.empty() ? "" : "If-None-Match: " + etag + "\r\n")
+		+ "\r\n" + body;
 }
 
 // Reads the digits at the start of text. Returns false if there are none or too many.
@@ -70,12 +75,13 @@ bool readHeader(std::string_view line, std::string_view name, std::string_view& 
 } // namespace
 
 void HttpRequest::start(Stream& newStream, const Config& config, const std::string& target,
-	const std::string& knownEtag, uint64_t now)
+	const std::string& knownEtag, uint64_t now, const std::string& body)
 {
 	reset();
 	stream = &newStream;
 	lastProgressTime = now;
-	request = buildRequest(config, target, knownEtag);
+	isPost = !body.empty();
+	request = buildRequest(config, target, knownEtag, body);
 	step = Step::Sending;
 }
 
@@ -89,7 +95,8 @@ bool HttpRequest::update(uint64_t now)
 	if (step == Step::Sending || step == Step::Receiving)
 	{
 		const uint64_t limit = step == Step::Sending ? SEND_TIMEOUT_MS
-			: receivedBytes == 0 ? RESPONSE_TIMEOUT_MS : RECEIVE_TIMEOUT_MS;
+			: receivedBytes > 0 ? RECEIVE_TIMEOUT_MS
+			: isPost ? WRITE_RESPONSE_TIMEOUT_MS : RESPONSE_TIMEOUT_MS;
 		if (now - lastProgressTime >= limit)
 		{
 			finish(HttpError::Timeout);
@@ -108,6 +115,8 @@ void HttpRequest::reset()
 	stream = nullptr;
 	request.clear();
 	sentBytes = 0;
+	isWriteTried = false;
+	isPost = false;
 	status = 0;
 	etag.clear();
 	isStreamReusable = false;
@@ -122,9 +131,19 @@ void HttpRequest::updateSending(uint64_t now)
 {
 	while (sentBytes < request.size())
 	{
+		// Before the call, because it can take bytes and still report an error
+		isWriteTried = true;
 		const StreamResult result = stream->write(request.data() + sentBytes, request.size() - sentBytes);
 		if (result.state == StreamResult::State::Pending)
+		{
+			// Writing them again could send the POST twice
+			if (isPost && !stream->isPendingWriteEmpty())
+			{
+				finish(HttpError::ConnectionLost);
+				errorDetail = "send pending";
+			}
 			return;
+		}
 		if (result.state != StreamResult::State::Done)
 			return finishWithStream(result, "send");
 		sentBytes += result.bytes;

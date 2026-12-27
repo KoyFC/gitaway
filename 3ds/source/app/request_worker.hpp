@@ -44,12 +44,16 @@ public:
 	RequestWorker& operator=(const RequestWorker&) = delete;
 	~RequestWorker();
 
-	// Replaces the previous request, even if it has not finished
-	void start(const Config& config, const std::string& target, const std::string& etag);
+	// Replaces the previous request, even if it has not finished. With a body it is
+	// a POST, which uses a new connection and is never sent twice.
+	void start(const Config& config, const std::string& target, const std::string& etag, const std::string& body = "");
 	// Discards the request and its response
 	void cancel();
 	bool isFinished();
 	Phase getPhase() const { return phase; }
+	// If something of the last POST may have left the console. It can be asked after
+	// isFinished() returns true, or after cancel(), until the next start().
+	bool wasSent();
 
 	// Only after isFinished() returns true, and until the next start() or cancel()
 	RequestError getError() const { return error; }
@@ -66,12 +70,15 @@ private:
 		Config config;
 		std::string target;
 		std::string etag;
+		std::string body;
 	};
 
 	void run();
 	void runJob(const Job& job);
 	void waitWhileIdle();
 	RequestError connect(const Config& config);
+	// Returns false, without marking it, if it was cancelled
+	bool markSending();
 	// Returns false if it was cancelled
 	bool exchange(const Job& job);
 	bool checkSleep();
@@ -84,11 +91,13 @@ private:
 	std::atomic<bool> isCancelled = false;
 	std::atomic<Phase> phase = Phase::Requesting;
 
-	// Protects these three
+	// Protects these four
 	LightLock lock;
 	Job nextJob;
 	bool hasNextJob = false;
 	bool isDone = false;
+	// Not in request, which is reset when it is cancelled
+	bool isSent = false;
 
 	// Only for the other thread, or for both when it has finished
 	RequestError error = RequestError::None;

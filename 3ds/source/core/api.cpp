@@ -81,10 +81,18 @@ bool readChangedFile(JsonReader& reader, ChangedFile& file)
 			reader.readString(text);
 			file.status = toFileState(text);
 		}
+		else if (key == "version")
+			reader.readString(file.version);
 		else
 			reader.skipValue();
 	}
 	return !file.path.empty() && hasStatus;
+}
+
+// A member of an object, with its quotes
+std::string jsonMember(std::string_view name, std::string_view value)
+{
+	return "\"" + std::string(name) + "\":\"" + escapeJson(value) + "\"";
 }
 
 } // namespace
@@ -102,6 +110,54 @@ std::string statusTarget(const std::string& repoId)
 std::string diffTarget(const std::string& repoId, const std::string& path)
 {
 	return "/api/diff?repo=" + percentEncode(repoId) + "&path=" + percentEncode(path);
+}
+
+std::string commitTarget(const std::string& repoId, const std::string& snapshot)
+{
+	return "/api/commit?repo=" + percentEncode(repoId) + "&snapshot=" + percentEncode(snapshot);
+}
+
+std::string commitBody(const std::string& repoId, const std::string& snapshot, const std::vector<std::string>& versions,
+	const std::string& message, const std::string& operation)
+{
+	std::string files;
+	for (const std::string& version : versions)
+		files += (files.empty() ? "\"" : ",\"") + escapeJson(version) + "\"";
+	return "{" + jsonMember("repo", repoId) + "," + jsonMember("snapshot", snapshot) + ",\"files\":[" + files + "],"
+		+ jsonMember("message", message) + "," + jsonMember("operation", operation) + "}";
+}
+
+std::string cancelBody(const std::string& repoId, const std::string& operation)
+{
+	return "{" + jsonMember("repo", repoId) + "," + jsonMember("operation", operation) + "}";
+}
+
+std::string escapeJson(std::string_view text)
+{
+	static constexpr char HEX[] = "0123456789ABCDEF";
+	std::string out;
+
+	for (const char c : text)
+	{
+		// char can be signed, and the bytes of UTF-8 are not controls
+		const uint8_t byte = static_cast<uint8_t>(c);
+		if (c == '"' || c == '\\')
+		{
+			out += '\\';
+			out += c;
+		}
+		else if (byte < 0x20 || byte == 0x7F)
+		{
+			out += "\\u00";
+			out += HEX[byte >> 4];
+			out += HEX[byte & 0x0F];
+		}
+		else
+		{
+			out += c;
+		}
+	}
+	return out;
 }
 
 bool parseRepoList(std::string_view json, RepoList& out)
@@ -125,6 +181,10 @@ bool parseRepoList(std::string_view json, RepoList& out)
 		else if (key == "truncated")
 		{
 			out.truncated = reader.readBool();
+		}
+		else if (key == "canWrite")
+		{
+			out.canWrite = reader.readBool();
 		}
 		else
 		{
@@ -163,6 +223,10 @@ bool parseRepoStatus(std::string_view json, RepoStatus& out)
 		else if (key == "truncated")
 		{
 			out.truncated = reader.readBool();
+		}
+		else if (key == "snapshot")
+		{
+			reader.readString(out.snapshot);
 		}
 		else
 		{
@@ -210,12 +274,59 @@ bool parseFileDiff(std::string_view json, FileDiff& out)
 		{
 			out.truncated = reader.readBool();
 		}
+		else if (key == "version")
+		{
+			reader.readString(out.version);
+		}
 		else
 		{
 			reader.skipValue();
 		}
 	}
 	return reader.finish() && hasKind && (out.kind != DiffKind::Text || out.patch);
+}
+
+bool parseCommitPreview(std::string_view json, CommitPreview& out)
+{
+	out = {};
+	JsonReader reader(json);
+	std::string key;
+
+	reader.enterObject();
+	while (reader.nextKey(key))
+	{
+		if (key == "branch")
+			reader.readString(out.branch);
+		else
+			reader.skipValue();
+	}
+	return reader.finish() && !out.branch.empty();
+}
+
+bool parseCommitHash(std::string_view json, std::optional<std::string>& hash)
+{
+	hash.reset();
+	JsonReader reader(json);
+	std::string key;
+	bool hasHash = false;
+
+	reader.enterObject();
+	while (reader.nextKey(key))
+	{
+		if (key == "hash")
+		{
+			hasHash = true;
+			readOptionalString(reader, hash);
+		}
+		else
+		{
+			reader.skipValue();
+		}
+	}
+	const bool isValid = reader.finish() && hasHash && (!hash || !hash->empty());
+	if (!isValid)
+		hash.reset();
+	return isValid;
 }
 
 std::string parseErrorMessage(std::string_view json)

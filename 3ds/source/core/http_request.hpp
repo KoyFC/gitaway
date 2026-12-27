@@ -18,7 +18,8 @@ enum class HttpError
 	OutOfMemory,
 };
 
-// A GET request that never blocks: update() does what it can and returns.
+// A request that never blocks: update() does what it can and returns. It is a GET,
+// or a POST if it has a body. A POST is never sent twice.
 // It only supports what the server needs: responses with Content-Length. It
 // doesn't follow redirects, so that the key is only sent to the server in the config.
 class HttpRequest
@@ -36,7 +37,9 @@ public:
 	// The stream has to live until the request finishes. etag can be empty: if not,
 	// the status is 304 when the content is still the same.
 	// now is in milliseconds, from any clock that never goes back.
-	void start(Stream& stream, const Config& config, const std::string& target, const std::string& etag, uint64_t now);
+	// With a body, which is JSON, the etag is not used.
+	void start(Stream& stream, const Config& config, const std::string& target, const std::string& etag, uint64_t now,
+		const std::string& body = "");
 	// Returns true when it has finished, well or not
 	bool update(uint64_t now);
 	// Frees the response
@@ -45,7 +48,12 @@ public:
 	HttpError getError() const { return error; }
 	// The step that failed and its code, as in "recv 104". Empty if it was not the network.
 	const std::string& getErrorDetail() const { return errorDetail; }
-	bool hasSent() const { return sentBytes > 0; }
+	// True as soon as any byte may have left, even if the stream did not say so
+	bool hasSent() const { return isWriteTried; }
+	// Only the bytes that the stream said it took
+	bool hasSentBytes() const { return sentBytes > 0; }
+	// If it can be sent again on another connection. Never a POST.
+	bool canRetry() const { return !isPost && error == HttpError::ConnectionLost && !hasResponse(); }
 	bool hasResponse() const { return receivedBytes > 0; }
 	int getStatus() const { return status; }
 	const std::string& getEtag() const { return etag; }
@@ -78,6 +86,8 @@ private:
 
 	std::string request;
 	size_t sentBytes = 0;
+	bool isWriteTried = false;
+	bool isPost = false;
 
 	// Headers and body together, as they arrive
 	char* buffer = nullptr;

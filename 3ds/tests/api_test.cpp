@@ -66,6 +66,60 @@ void testFileDiff()
 	CHECK(!parseFileDiff(R"({"repos":[]})", diff));
 }
 
+void testRequestBodies()
+{
+	CHECK(escapeJson("a \"b\" \\c\nd\te") == "a \\\"b\\\" \\\\c\\u000Ad\\u0009e");
+	CHECK(escapeJson("\u00f1\u20ac\U0001F600") == "\u00f1\u20ac\U0001F600");
+	CHECK(escapeJson("\x7F") == "\\u007F");
+	for (int byte = 0; byte < 0x20; byte++)
+	{
+		char expected[7];
+		snprintf(expected, sizeof(expected), "\\u%04X", byte);
+		CHECK(escapeJson(std::string(1, static_cast<char>(byte))) == expected);
+	}
+
+	CHECK(commitTarget("3f9a", "0b") == "/api/commit?repo=3f9a&snapshot=0b");
+	CHECK(commitBody("3f9a", "0b", {"01ab", "02cd"}, "one\ntwo \"\u00f1\"", "7c")
+		== "{\"repo\":\"3f9a\",\"snapshot\":\"0b\",\"files\":[\"01ab\",\"02cd\"],"
+			"\"message\":\"one\\u000Atwo \\\"\u00f1\\\"\",\"operation\":\"7c\"}");
+	CHECK(cancelBody("3f9a", "7c") == "{\"repo\":\"3f9a\",\"operation\":\"7c\"}");
+}
+
+void testWriteResponses()
+{
+	RepoList list;
+	CHECK(parseRepoList(R"({"repos":[],"truncated":false,"canWrite":true})", list) && list.canWrite);
+	// An older server does not say it
+	CHECK(parseRepoList(R"({"repos":[],"truncated":false})", list) && !list.canWrite);
+
+	RepoStatus status;
+	CHECK(parseRepoStatus(R"({"files":[{"path":"a","status":"added","version":"01ab"}],
+		"snapshot":"0b1c"})", status));
+	CHECK(status.files[0].version == "01ab" && status.snapshot == "0b1c");
+	CHECK(parseRepoStatus(R"({"files":[{"path":"a","status":"added"}]})", status));
+	CHECK(status.files[0].version.empty() && status.snapshot.empty());
+
+	FileDiff diff;
+	CHECK(parseFileDiff(R"({"path":"a","status":"added","kind":"binary","patch":null,"version":"01ab"})", diff));
+	CHECK(diff.version == "01ab");
+	CHECK(parseFileDiff(R"({"path":"a","status":"added","kind":"binary","patch":null})", diff) && diff.version.empty());
+
+	CommitPreview preview;
+	CHECK(parseCommitPreview(R"({"branch":"main"})", preview) && preview.branch == "main");
+	CHECK(!parseCommitPreview("{}", preview));
+	CHECK(!parseCommitPreview(R"({"branch":null})", preview));
+	CHECK(!parseCommitPreview(R"({"branch":"main")", preview));
+
+	std::optional<std::string> hash;
+	CHECK(parseCommitHash(R"({"hash":"abc1234"})", hash) && hash == "abc1234");
+	CHECK(parseCommitHash(R"({"hash":null})", hash) && !hash);
+	for (const char* json : {"{}", R"({"hash":1})", R"({"hash":""})", R"({"hash":"abc1234")", "<html>", ""})
+	{
+		hash = "old";
+		CHECK(!parseCommitHash(json, hash) && !hash);
+	}
+}
+
 } // namespace
 
 void testApi()
@@ -74,6 +128,8 @@ void testApi()
 	testRepoList();
 	testRepoStatus();
 	testFileDiff();
+	testRequestBodies();
+	testWriteResponses();
 
 	CHECK(parseErrorMessage(R"({"message":"Not found"})") == "Not found");
 	CHECK(parseErrorMessage("<html>").empty());

@@ -43,6 +43,8 @@ struct RepoList
 {
 	std::vector<Repo> repos;
 	bool truncated = false;
+	// If this device can commit
+	bool canWrite = false;
 };
 
 struct ChangedFile
@@ -52,6 +54,8 @@ struct ChangedFile
 	std::optional<std::string> oldPath;
 	// Compared with the last commit
 	FileState status = FileState::Unknown;
+	// Sent back to commit what was seen
+	std::string version;
 };
 
 struct RepoStatus
@@ -60,6 +64,8 @@ struct RepoStatus
 	std::vector<ChangedFile> files;
 	uint32_t total = 0;
 	bool truncated = false;
+	// The branch and its commit, sent back to commit what was seen
+	std::string snapshot;
 };
 
 struct FileDiff
@@ -71,16 +77,37 @@ struct FileDiff
 	// Only for text. Empty if the content did not change.
 	std::optional<std::string> patch;
 	bool truncated = false;
+	std::string version;
+};
+
+// Where a commit would go
+struct CommitPreview
+{
+	std::string branch;
 };
 
 std::string reposTarget();
 std::string statusTarget(const std::string& repoId);
 std::string diffTarget(const std::string& repoId, const std::string& path);
+std::string commitTarget(const std::string& repoId, const std::string& snapshot);
+
+// The targets and bodies of the POST requests. versions are the ones of the files to commit.
+constexpr char COMMIT_POST_TARGET[] = "/api/commit";
+constexpr char CANCEL_TARGET[] = "/api/commit/cancel";
+std::string commitBody(const std::string& repoId, const std::string& snapshot, const std::vector<std::string>& versions,
+	const std::string& message, const std::string& operation);
+std::string cancelBody(const std::string& repoId, const std::string& operation);
+
+// The text as the content of a JSON string. UTF-8 is left as it is.
+std::string escapeJson(std::string_view text);
 
 // They return false if the response is not what the README says
 bool parseRepoList(std::string_view json, RepoList& out);
 bool parseRepoStatus(std::string_view json, RepoStatus& out);
 bool parseFileDiff(std::string_view json, FileDiff& out);
+bool parseCommitPreview(std::string_view json, CommitPreview& out);
+// hash is empty if the server says that no commit was made
+bool parseCommitHash(std::string_view json, std::optional<std::string>& hash);
 
 // The message of an error response, or an empty string if there isn't one
 std::string parseErrorMessage(std::string_view json);

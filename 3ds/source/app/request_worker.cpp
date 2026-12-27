@@ -66,10 +66,12 @@ RequestWorker::~RequestWorker()
 	threadFree(thread);
 }
 
-void RequestWorker::start(const Config& config, const std::string& target, const std::string& etag)
+void RequestWorker::start(const Config& config, const std::string& target, const std::string& etag,
+	const std::string& body)
 {
 	LightLock_Lock(&lock);
-	nextJob = {config, target, etag};
+	nextJob = {config, target, etag, body};
+	isSent = false;
 	hasNextJob = thread != nullptr;
 	isCancelled = true;
 	isDone = false;
@@ -98,6 +100,25 @@ bool RequestWorker::isFinished()
 	const bool result = isDone;
 	LightLock_Unlock(&lock);
 	return result;
+}
+
+bool RequestWorker::wasSent()
+{
+	LightLock_Lock(&lock);
+	const bool result = isSent;
+	LightLock_Unlock(&lock);
+	return result;
+}
+
+// Checked and marked at once, so that nothing is sent after cancel() said it was not
+bool RequestWorker::markSending()
+{
+	LightLock_Lock(&lock);
+	const bool canSend = !isCancelled;
+	if (canSend)
+		isSent = true;
+	LightLock_Unlock(&lock);
+	return canSend;
 }
 
 void RequestWorker::run()
@@ -154,6 +175,9 @@ void RequestWorker::runJob(const Job& job)
 		|| job.config.tailscaleKey != connectedConfig.tailscaleKey)
 		disconnectAll();
 	connectedConfig = job.config;
+	// A write never uses a connection that may be closed
+	if (!job.body.empty())
+		disconnect();
 
 	bool wasReused;
 	do
@@ -170,7 +194,7 @@ void RequestWorker::runJob(const Job& job)
 		if (!exchange(job))
 			break;
 		// The server, or the network, can close a connection just before it is used again
-	} while (wasReused && request.getError() == HttpError::ConnectionLost && !request.hasResponse());
+	} while (wasReused && request.canRetry());
 
 	lastUseTime = getTimeMs();
 	durationMs = lastUseTime - startTime;
@@ -186,7 +210,7 @@ void RequestWorker::runJob(const Job& job)
 	else if (error == RequestError::None && request.getError() != HttpError::None)
 	{
 		// Without Tailscale, the first write is what tells if it is connected
-		error = request.getError() == HttpError::ConnectionLost && !request.hasSent() ? RequestError::PcRefused
+		error = request.getError() == HttpError::ConnectionLost && !request.hasSentBytes() ? RequestError::PcRefused
 			: RequestError::Http;
 		errorDetail = request.getErrorDetail();
 	}
@@ -261,8 +285,11 @@ RequestError RequestWorker::connect(const Config& config)
 bool RequestWorker::exchange(const Job& job)
 {
 	phase = Phase::Requesting;
+	// Only update() writes, after this
+	if (!job.body.empty() && !markSending())
+		return false;
 	// The key is only in the request, which does not exist until the server is connected
-	request.start(*getStream(), job.config, job.target, job.etag, getTimeMs());
+	request.start(*getStream(), job.config, job.target, job.etag, getTimeMs(), job.body);
 	while (!request.update(getTimeMs()))
 	{
 		if (isCancelled)

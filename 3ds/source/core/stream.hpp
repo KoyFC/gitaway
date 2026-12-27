@@ -28,4 +28,6 @@ public:
 	virtual ~Stream() = default;
 	virtual StreamResult read(char* data, size_t size) = 0;
 	virtual StreamResult write(const char* data, size_t size) = 0;
+	// false if a write that returns Pending may have taken the bytes anyway
+	virtual bool isPendingWriteEmpty() const { return true; }
 };
