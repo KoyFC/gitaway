@@ -30,6 +30,8 @@ export type ParsedStatus = {
   head: string | null;
   branch: string | null;
   entries: StatusEntry[];
+  // Two names that are not UTF-8 can be decoded the same, and then one hides the other
+  hasRepeatedPaths: boolean;
 }
 
 const STATES: Record<string, FileState> = {
@@ -53,6 +55,12 @@ export function parseStatus(output: Buffer): ParsedStatus {
   let head: string | null = null;
   let branch: string | null = null;
   const entries = new Map<string, StatusEntry>();
+  let hasRepeatedPaths = false;
+  // For the lines of tracked files, where git names each path only once
+  const add = (entry: StatusEntry) => {
+    hasRepeatedPaths ||= entries.has(entry.path);
+    entries.set(entry.path, entry);
+  };
 
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i] ?? "";
@@ -65,7 +73,7 @@ export function parseStatus(output: Buffer): ParsedStatus {
       branch = name === "(detached)" ? null : name;
     } else if (token.startsWith("1 ")) {
       const { fields, path } = splitFields(token, 8);
-      entries.set(path, parseChanged(path, fields));
+      add(parseChanged(path, fields));
     } else if (token.startsWith("2 ")) {
       // The old path is in its own token
       const oldPath = tokens[++i];
@@ -73,10 +81,10 @@ export function parseStatus(output: Buffer): ParsedStatus {
         break;
       }
       const { fields, path } = splitFields(token, 9);
-      entries.set(path, parseChanged(path, fields, oldPath));
+      add(parseChanged(path, fields, oldPath));
     } else if (token.startsWith("u ")) {
       const { path } = splitFields(token, 10);
-      entries.set(path, { path, staged: null, unstaged: { state: "conflicted", type: "file" }, objects: null });
+      add({ path, staged: null, unstaged: { state: "conflicted", type: "file" }, objects: null });
     } else if (token.startsWith("? ")) {
       const path = token.slice(2);
       // A file deleted only from the index appears twice: as deleted and as untracked
@@ -85,7 +93,7 @@ export function parseStatus(output: Buffer): ParsedStatus {
     }
   }
 
-  return { head, branch, entries: [...entries.values()] };
+  return { head, branch, entries: [...entries.values()], hasRepeatedPaths };
 }
 
 function splitFields(token: string, count: number): { fields: string[]; path: string } {

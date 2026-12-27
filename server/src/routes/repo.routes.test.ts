@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { after, test } from "node:test";
 import express, { type Request, type Response } from "express";
 import type { RepoController } from "#contexts/repos/application/repo.controller.js";
+import type { RepoWriteController } from "#contexts/repos/application/repo-write.controller.js";
 import { errorMiddleware } from "#middlewares/error.middleware.js";
 import { repoRoutes } from "#routes/repo.routes.js";
 
@@ -15,7 +16,7 @@ const controller = {
   },
 } as unknown as RepoController;
 
-const server = express().use(repoRoutes(controller)).use(errorMiddleware).listen(0, "127.0.0.1");
+const server = express().use(repoRoutes(controller, {} as RepoWriteController)).use(errorMiddleware).listen(0, "127.0.0.1");
 await once(server, "listening");
 const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/repos`;
 after(() => {

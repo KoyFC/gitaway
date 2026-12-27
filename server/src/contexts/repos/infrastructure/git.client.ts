@@ -146,7 +146,7 @@ export class GitClient {
   // Filters (Git LFS, for example) are programs that git runs on the files
   // to compare them. There is no option to turn them all off, only one by one.
   // With "required", git fails instead of storing a file without its filter.
-  private async getDisabledFilters(path: string, required = false): Promise<[string, string][]> {
+  async getDisabledFilters(path: string, required = false): Promise<[string, string][]> {
     const { stdout, truncated } = await this.runner.run(
       path,
       ["config", "-z", "--name-only", "--get-regexp", "^filter\\."],

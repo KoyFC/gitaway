@@ -5,8 +5,12 @@ import { DeviceAuthenticator } from "#contexts/devices/application/device.authen
 import { generateDeviceKey, hashDeviceKey } from "#contexts/devices/application/device-key.js";
 import { RepoController } from "#contexts/repos/application/repo.controller.js";
 import { RepoService } from "#contexts/repos/application/repo.service.js";
+import { RepoWriteController } from "#contexts/repos/application/repo-write.controller.js";
+import { RepoWriteService } from "#contexts/repos/application/repo-write.service.js";
+import { WriteQueue } from "#contexts/repos/application/write.queue.js";
 import { GitClient } from "#contexts/repos/infrastructure/git.client.js";
 import { GitRunner } from "#contexts/repos/infrastructure/git-runner.js";
+import { GitWriteClient } from "#contexts/repos/infrastructure/git-write.client.js";
 import { RepoLocationFilesystemRepository } from "#contexts/repos/infrastructure/repo-location.filesystem.repository.js";
 import { createApp } from "#utils/create-app.js";
 import { createServer } from "#utils/create-server.js";
@@ -33,10 +37,16 @@ export async function startTestServer(roots: string[], gitRunner = new GitRunner
     { name: "other", keyHash: hashDeviceKey(generateDeviceKey()) },
     { name: "3ds", keyHash: hashDeviceKey(key), ...(write && { write }) },
   ]);
-  const repoService = new RepoService(new RepoLocationFilesystemRepository(roots), new GitClient(gitRunner));
+  const gitClient = new GitClient(gitRunner);
+  const writeQueue = new WriteQueue();
+  const repoService = new RepoService(new RepoLocationFilesystemRepository(roots), gitClient, writeQueue);
   const repoController = new RepoController(repoService);
+  const writeClient = new GitWriteClient(gitRunner, gitClient);
+  const repoWriteService = new RepoWriteService(repoService, gitClient, writeClient, writeQueue);
+  const repoWriteController = new RepoWriteController(repoWriteService);
 
-  const server = createServer(createApp(express(), { authenticator, repoController })).listen(0, "127.0.0.1");
+  const app = createApp(express(), { authenticator, repoController, repoWriteController });
+  const server = createServer(app).listen(0, "127.0.0.1");
   await once(server, "listening");
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
@@ -61,5 +71,5 @@ export async function startTestServer(roots: string[], gitRunner = new GitRunner
     server.closeAllConnections();
   }
 
-  return { baseUrl, key, get, post, close };
+  return { baseUrl, key, get, post, close, gitClient, repoService, repoWriteService, writeQueue, writeClient };
 }

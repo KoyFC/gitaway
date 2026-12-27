@@ -41,7 +41,7 @@ export class RepoController {
   }
 }
 
-function parseRepoId(value: unknown): string {
+export function parseRepoId(value: unknown): string {
   if (typeof value !== "string" || !REPO_ID_REGEX.test(value)) {
     throw new HttpError(400, "repo must be an id from /api/repos");
   }
@@ -57,7 +57,7 @@ function parsePath(value: unknown): string {
 
 // The only place that knows which HTTP status each service error means.
 // Anything else is rethrown, so the error middleware turns it into a 500.
-function handleServiceError(error: unknown, res: Response): void {
+export function handleServiceError(error: unknown, res: Response): void {
   if (error instanceof RepoNotFoundError || error instanceof FileNotChangedError) {
     res.status(404).json({ message: error.message });
     return;

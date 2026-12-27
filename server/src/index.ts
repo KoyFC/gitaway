@@ -2,8 +2,12 @@ import express from "express";
 import { DeviceAuthenticator } from "#contexts/devices/application/device.authenticator.js";
 import { RepoController } from "#contexts/repos/application/repo.controller.js";
 import { RepoService } from "#contexts/repos/application/repo.service.js";
+import { RepoWriteController } from "#contexts/repos/application/repo-write.controller.js";
+import { RepoWriteService } from "#contexts/repos/application/repo-write.service.js";
+import { WriteQueue } from "#contexts/repos/application/write.queue.js";
 import { GitClient } from "#contexts/repos/infrastructure/git.client.js";
 import { GitRunner } from "#contexts/repos/infrastructure/git-runner.js";
+import { GitWriteClient } from "#contexts/repos/infrastructure/git-write.client.js";
 import { RepoLocationFilesystemRepository } from "#contexts/repos/infrastructure/repo-location.filesystem.repository.js";
 import { isLoopback } from "#utils/client-address.js";
 import { getConfigPath, loadServerConfig } from "#utils/config.js";
@@ -26,10 +30,17 @@ const app = express();
 const authenticator = new DeviceAuthenticator(config.devices);
 
 const locationRepository = new RepoLocationFilesystemRepository(config.roots);
-const repoService = new RepoService(locationRepository, new GitClient(new GitRunner()));
+const gitRunner = new GitRunner();
+const gitClient = new GitClient(gitRunner);
+// Shared, so that a status waits for the changes to its repo
+const writeQueue = new WriteQueue();
+const repoService = new RepoService(locationRepository, gitClient, writeQueue);
 const repoController = new RepoController(repoService);
+const writeClient = new GitWriteClient(gitRunner, gitClient);
+const repoWriteService = new RepoWriteService(repoService, gitClient, writeClient, writeQueue);
+const repoWriteController = new RepoWriteController(repoWriteService);
 
-createApp(app, { authenticator, repoController });
+createApp(app, { authenticator, repoController, repoWriteController });
 
 if (!isLoopback(host)) {
   console.warn(`Without HTTPS, anyone in the network of ${host} could read the key and your code`);

@@ -1,3 +1,4 @@
+import type { WriteQueue } from "#contexts/repos/application/write.queue.js";
 import type {
   BlockedCode,
   ChangedFile,
@@ -34,6 +35,7 @@ export class RepoService {
   constructor(
     private locationRepository: RepoLocationRepository,
     private gitClient: GitClient,
+    private queue: WriteQueue,
   ) {}
 
   async findAll(): Promise<RepoList> {
@@ -51,6 +53,8 @@ export class RepoService {
 
   async getStatus(id: string): Promise<RepoStatus> {
     const { path } = await this.findLocation(id);
+    // So that it doesn't show a change that is half done
+    await this.queue.idle(id);
     const status = await this.gitClient.getStatus(path);
     const { branch, entries, truncated } = status;
 

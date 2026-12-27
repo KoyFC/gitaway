@@ -1,6 +1,7 @@
 import type { Express } from "express";
 import type { DeviceAuthenticator } from "#contexts/devices/application/device.authenticator.js";
 import type { RepoController } from "#contexts/repos/application/repo.controller.js";
+import type { RepoWriteController } from "#contexts/repos/application/repo-write.controller.js";
 import { requireDevice } from "#middlewares/auth.middleware.js";
 import { limitBody } from "#middlewares/body.middleware.js";
 import { errorMiddleware } from "#middlewares/error.middleware.js";
@@ -11,9 +12,10 @@ import { HttpError } from "#utils/http-error.js";
 type Dependencies = {
   authenticator: DeviceAuthenticator;
   repoController: RepoController;
+  repoWriteController: RepoWriteController;
 };
 
-export function createApp(app: Express, { authenticator, repoController }: Dependencies) {
+export function createApp(app: Express, { authenticator, repoController, repoWriteController }: Dependencies) {
   // It would tell anyone which framework this is
   app.disable("x-powered-by");
   app.use(limitBody);
@@ -22,7 +24,7 @@ export function createApp(app: Express, { authenticator, repoController }: Depen
 
   // Everything below needs a device key, unknown routes included
   app.use(requireDevice(authenticator));
-  app.use("/api", repoRoutes(repoController));
+  app.use("/api", repoRoutes(repoController, repoWriteController));
 
   // Without this, Express answers unknown routes with HTML
   app.use(() => {
