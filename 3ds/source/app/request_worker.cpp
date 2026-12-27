@@ -45,6 +45,19 @@ RequestError toRequestError(Tailnet::Error error)
 
 } // namespace
 
+const char* getPhaseMessage(RequestPhase phase)
+{
+	switch (phase)
+	{
+	case RequestPhase::Joining:
+		return "Joining your Tailscale network...";
+	case RequestPhase::Connecting:
+		return "Connecting to the PC...";
+	default:
+		return "";
+	}
+}
+
 RequestWorker::RequestWorker()
 {
 	LightLock_Init(&lock);

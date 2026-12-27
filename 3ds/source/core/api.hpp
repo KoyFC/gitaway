@@ -56,6 +56,8 @@ struct ChangedFile
 	FileState status = FileState::Unknown;
 	// Sent back to commit what was seen
 	std::string version;
+	// Why it can't go in a commit, as a code of the server
+	std::optional<std::string> blocked;
 };
 
 struct RepoStatus

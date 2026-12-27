@@ -16,12 +16,13 @@ void run()
 		Input input = {};
 		input.down = hidKeysDown();
 		input.repeated = hidKeysDownRepeat();
+		input.held = hidKeysHeld();
 		hidCircleRead(&input.circle);
 		hidTouchRead(&input.touch);
-		if (input.down & KEY_START)
-			break;
 
 		app.update(input);
+		if (app.wantsExit())
+			break;
 
 		ui::beginFrame();
 		ui::beginTop();

@@ -3,12 +3,17 @@
 #include "api.hpp"
 #include "config.hpp"
 #include "list_view.hpp"
+#include "message_layout.hpp"
 #include "patch.hpp"
+#include "release_gate.hpp"
 #include "request_worker.hpp"
+#include "selection.hpp"
 
 #include <3ds.h>
 
+#include <map>
 #include <string>
+#include <vector>
 
 struct Input
 {
@@ -16,17 +21,19 @@ struct Input
 	u32 down;
 	// Same, but repeated while a button is held
 	u32 repeated;
+	u32 held;
 	circlePosition circle;
 	touchPosition touch;
 };
 
-// The three screens (repos -> files -> diff) and the request that fills each one
+// The screens (repos -> files -> diff, or the commit) and the request that fills each one
 class App
 {
 public:
 	App() { load(); }
 
 	void update(const Input& input);
+	bool wantsExit() const { return isExiting; }
 	void drawTop() const;
 	void drawBottom() const;
 
@@ -36,6 +43,8 @@ private:
 		Repos,
 		Files,
 		Diff,
+		// The review of a commit, and everything about sending it
+		Commit,
 	};
 
 	enum class State
@@ -43,6 +52,36 @@ private:
 		Loading,
 		Failed,
 		Ready,
+		// The commit has been sent
+		Writing,
+		// Asking the server if it was made
+		Checking,
+		// It is not known if it was made
+		Unknown,
+		// A message that has to be closed
+		Notice,
+	};
+
+	// What a commit is made of, fixed when its review opens
+	struct PendingCommit
+	{
+		std::string repoId;
+		std::string repoName;
+		std::string branch;
+		std::string snapshot;
+		std::vector<std::string> versions;
+		// The list that was on screen did not have all the files
+		bool isListCut = false;
+	};
+
+	struct Notice
+	{
+		std::string title;
+		std::string text;
+		std::string note;
+		u32 color = 0;
+		// Closing it reloads the list, because the files can have changed
+		bool isResult = false;
 	};
 
 	// Asks the server for the content of the current screen
@@ -58,15 +97,47 @@ private:
 	bool readConfig();
 	std::string getTarget() const;
 	std::string getRequestErrorMessage();
+	// For a response that is not a success
+	std::string getRefusalMessage() const;
 
 	void goBack();
 	void updateList(ListView& list, const Input& input);
 	void openSelected();
+	void updateFileList(const Input& input);
+	void toggleFile(int index);
+	void pressStart();
 	void updateDiff(const Input& input);
 	void scrollDiff(float lines, float columns);
 
 	const Repo& getRepo() const { return repoList.repos[static_cast<size_t>(repoView.selected)]; }
-	const ChangedFile& getFile() const { return repoStatus.files[static_cast<size_t>(fileView.selected)]; }
+	// Null if there is none selected
+	const ChangedFile* getFile() const;
+	Selection& getSelection() { return selections[getRepo().id]; }
+	// The same, to draw it
+	const Selection& findSelection() const;
+	bool hasBoxes() const { return repoList.canWrite; }
+	const std::string& getDraft() const;
+
+	// In app_commit.cpp
+	void startCommit();
+	void editMessage();
+	void openReview();
+	void sendCommit();
+	void finishWrite();
+	void startCheck();
+	void finishCheck();
+	void showUnknown(std::string reason);
+	void commitDone(const std::string& hash);
+	void commitFailed(std::string reason);
+	void showNotice(Notice newNotice);
+	void closeNotice();
+	void leaveCommit();
+	void updateWrite(const Input& input);
+	void drawFooterText(std::string_view text, u32 color) const;
+	void drawFooterText(std::string_view text) const;
+	void drawReview() const;
+	void drawCommitTop() const;
+	void drawCommitBottom() const;
 
 	void drawRepoDetails() const;
 	void drawFileDetails() const;
@@ -99,4 +170,22 @@ private:
 	// With decimals, so that the circle pad can move slowly
 	float topLine = 0.0f;
 	float leftColumn = 0.0f;
+
+	// These three are kept while the app is open, by the id of the repo
+	std::map<std::string, Selection> selections;
+	std::map<std::string, std::string> drafts;
+	// The ids of the commits that were sent and have no answer yet
+	std::map<std::string, std::string> unresolvedCommits;
+
+	PendingCommit pending;
+	MessageLayout review;
+	Notice notice;
+	std::string unknownReason;
+	// What the failed screen says, and if it can be tried again
+	const char* failureTitle = "";
+	bool canRetry = true;
+	bool needsKeyboard = false;
+	ReleaseGate gate;
+	bool isExitArmed = false;
+	bool isExiting = false;
 };

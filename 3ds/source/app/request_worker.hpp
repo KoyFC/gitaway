@@ -26,18 +26,23 @@ enum class RequestError
 	Http,
 };
 
+enum class RequestPhase
+{
+	Joining,
+	Connecting,
+	Requesting,
+};
+
+// Empty while requesting
+const char* getPhaseMessage(RequestPhase phase);
+
 // Makes the requests in another thread, because joining Tailscale and connecting
 // can take seconds. The main thread only calls these functions, and none of them
 // waits for the network, except the destructor, which cancels everything first.
 class RequestWorker
 {
 public:
-	enum class Phase
-	{
-		Joining,
-		Connecting,
-		Requesting,
-	};
+	using Phase = RequestPhase;
 
 	RequestWorker();
 	RequestWorker(const RequestWorker&) = delete;

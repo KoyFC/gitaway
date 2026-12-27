@@ -1,6 +1,7 @@
 #include "app.hpp"
 
 #include "ui.hpp"
+#include "widgets.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,6 +11,9 @@
 namespace {
 
 namespace color = ui::color;
+
+// A drifting pad would never be released, and would block every button
+constexpr u32 CIRCLE_PAD_KEYS = KEY_CPAD_UP | KEY_CPAD_DOWN | KEY_CPAD_LEFT | KEY_CPAD_RIGHT;
 
 constexpr char CONFIG_PATH[] = "sdmc:/3ds/gitaway/config.txt";
 constexpr size_t MAX_CONFIG_BYTES = 4096;
@@ -22,11 +26,6 @@ constexpr uint64_t REFRESH_DURATION_FACTOR = 4;
 constexpr uint64_t MAX_REFRESH_INTERVAL_MS = 60'000;
 // Without Wi-Fi nothing is sent, and it comes back soon after opening the lid
 constexpr uint64_t WIFI_RETRY_MS = 2'000;
-
-constexpr float MARGIN = 10.0f;
-constexpr float BAR_HEIGHT = 24.0f;
-constexpr float ROW_HEIGHT = 26.0f;
-constexpr float FOOTER_Y = 218.0f;
 
 // The grid of the diff, on the top screen
 constexpr float CELL_WIDTH = 8.0f;
@@ -100,23 +99,16 @@ const char* getConnectionErrorMessage(RequestError error, bool isTailscale)
 	}
 }
 
-const char* getPhaseMessage(RequestWorker::Phase phase)
-{
-	switch (phase)
-	{
-	case RequestWorker::Phase::Joining:
-		return "Joining your Tailscale network...";
-	case RequestWorker::Phase::Connecting:
-		return "Connecting to the PC...";
-	default:
-		return "";
-	}
-}
-
 std::string getStatusMessage(int status, const std::string& serverMessage, bool isDiff)
 {
 	switch (status)
 	{
+	// The server explains why it refuses
+	case 403:
+	case 409:
+		if (!serverMessage.empty())
+			return serverMessage;
+		break;
 	case 401:
 		return "The server rejected the key. Check \"key\" in config.txt, and that the server was restarted "
 			"after adding the device.";
@@ -126,9 +118,10 @@ std::string getStatusMessage(int status, const std::string& serverMessage, bool 
 	case 504:
 		return "Git took too long on the PC. Try again in a moment.";
 	default:
-		return "The server answered with error " + std::to_string(status)
-			+ (serverMessage.empty() ? "." : ": " + serverMessage);
+		break;
 	}
+	return "The server answered with error " + std::to_string(status)
+		+ (serverMessage.empty() ? "." : ": " + serverMessage);
 }
 
 const char* getStateName(FileState state)
@@ -225,77 +218,78 @@ const char* getEmptyDiffMessage(const FileDiff& diff)
 	}
 }
 
+// Why a file can't be checked. The status only has the code.
+const char* getBlockedText(const std::string& code)
+{
+	if (code == "conflicts")
+		return "It has merge conflicts. Solve them on the PC first.";
+	if (code == "not-supported")
+		return "The console can't commit this kind of change, such as a repo inside this one or a name that is not "
+			"UTF-8. Commit it on the PC.";
+	if (code == "only-copy")
+		return "Git keeps the only copy of this file, which is not on the disk. Restore it on the PC first.";
+	if (code == "filtered-file")
+		return "It uses a git filter, as Git LFS does. Commit it on the PC.";
+	return "It can't be committed from the console. Commit it on the PC.";
+}
+
 std::string getBranchText(const std::optional<std::string>& branch)
 {
 	return branch ? "Branch: " + *branch : "No branch (detached HEAD)";
-}
-
-void drawBar(std::string_view title, std::string_view note = {})
-{
-	ui::drawRect(0.0f, 0.0f, ui::BOTTOM_WIDTH, BAR_HEIGHT, color::BAR);
-	const float noteWidth = ui::measureText(note, ui::SMALL);
-	ui::drawText(note, ui::BOTTOM_WIDTH - MARGIN - noteWidth, 6.0f, ui::SMALL, color::MUTED);
-	ui::drawTextCut(title, MARGIN, 4.0f, ui::BODY, color::ACCENT, ui::BOTTOM_WIDTH - 3.0f * MARGIN - noteWidth, ui::Cut::Start);
-}
-
-void drawFooter(std::string_view text, bool hasRefreshFailed = false)
-{
-	ui::drawRect(0.0f, FOOTER_Y, ui::BOTTOM_WIDTH, ui::SCREEN_HEIGHT - FOOTER_Y, color::BAR);
-	if (hasRefreshFailed)
-		ui::drawText("Can't update, trying again...   B Back", MARGIN, FOOTER_Y + 4.0f, ui::SMALL, color::ERROR);
-	else
-		ui::drawText(text, MARGIN, FOOTER_Y + 4.0f, ui::SMALL, color::MUTED);
-}
-
-void drawScrollBar(float x, float y, float height, float position, int visible, int count)
-{
-	if (count <= visible)
-		return;
-	const float size = std::max(height * static_cast<float>(visible) / static_cast<float>(count), 8.0f);
-	const float offset = (height - size) * position / static_cast<float>(count - visible);
-	ui::drawRect(x, y + offset, 3.0f, size, color::MUTED);
-}
-
-// Draws the background and the scroll bar. drawRow gets the index and the y of each row.
-template <typename DrawRow>
-void drawList(const ListView& list, DrawRow drawRow)
-{
-	const int end = std::min(list.top + ListView::VISIBLE_ROWS, list.count);
-	for (int i = list.top; i < end; i++)
-	{
-		const float y = BAR_HEIGHT + 4.0f + static_cast<float>(i - list.top) * ROW_HEIGHT;
-		if (i == list.selected)
-			ui::drawRect(4.0f, y, ui::BOTTOM_WIDTH - 12.0f, ROW_HEIGHT - 2.0f, color::SELECTED);
-		drawRow(static_cast<size_t>(i), y);
-	}
-	drawScrollBar(ui::BOTTOM_WIDTH - 5.0f, BAR_HEIGHT + 4.0f, ROW_HEIGHT * ListView::VISIBLE_ROWS,
-		static_cast<float>(list.top), ListView::VISIBLE_ROWS, list.count);
-}
-
-void drawTopMessage(std::string_view title, u32 titleColor, std::string_view text)
-{
-	ui::drawText(title, 24.0f, 70.0f, ui::TITLE, titleColor);
-	ui::drawParagraph(text, 24.0f, 98.0f, ui::BODY, color::TEXT, ui::TOP_WIDTH - 48.0f, 7);
 }
 
 } // namespace
 
 void App::update(const Input& input)
 {
+	// A press on the frame where a list arrives was meant for what was drawn before
+	bool isListNew = false;
 	if (state == State::Loading && request.isFinished())
+	{
 		finishLoad();
+		isListNew = screen == Screen::Files;
+	}
+	if (needsKeyboard)
+		return editMessage();
+	if (state == State::Writing && request.isFinished())
+		finishWrite();
+	if (state == State::Checking && request.isFinished())
+		finishCheck();
 	if (isRefreshing && request.isFinished())
+	{
+		const std::string shownEtag = etag;
 		finishRefresh();
-	// Not in the list of repos, because the server has to search all its folders
-	if (state == State::Ready && screen != Screen::Repos && !isRefreshing && getTimeMs() >= nextRefreshTime)
+		isListNew = etag != shownEtag;
+	}
+	// Not in the list of repos, because the server has to search all its folders.
+	// Not in the review, which keeps what it opened with.
+	if (state == State::Ready && (screen == Screen::Files || screen == Screen::Diff) && !isRefreshing
+		&& getTimeMs() >= nextRefreshTime)
 		startRefresh();
+
+	// After the results, so that a press on the same frame doesn't reach what they show
+	if (gate.isBlocked((input.held & ~CIRCLE_PAD_KEYS) != 0))
+		return;
+	if (isListNew)
+		return;
+	if (input.down & KEY_START)
+		return pressStart();
+	if (input.down)
+		isExitArmed = false;
+	if (state != State::Loading && state != State::Failed && state != State::Ready)
+		return updateWrite(input);
 
 	if (input.down & KEY_B)
 		return goBack();
 	if (state == State::Loading)
 		return;
 	if (input.down & KEY_X)
-		return load();
+	{
+		// The review doesn't reload, and a refused commit would be refused again
+		if (screen != Screen::Commit || (state == State::Failed && canRetry))
+			load();
+		return;
+	}
 	if (state == State::Failed)
 		return;
 
@@ -304,10 +298,27 @@ void App::update(const Input& input)
 	case Screen::Repos:
 		return updateList(repoView, input);
 	case Screen::Files:
-		return updateList(fileView, input);
+		return updateFileList(input);
 	case Screen::Diff:
+		if (input.down & KEY_SELECT && hasBoxes() && getFile())
+			return toggleFile(fileView.selected);
 		return updateDiff(input);
+	case Screen::Commit:
+		if (input.down & KEY_Y)
+			return editMessage();
+		// Only a new press of A sends it
+		if (input.down & KEY_A)
+			sendCommit();
+		return;
 	}
+}
+
+void App::pressStart()
+{
+	const bool hasDraft = std::any_of(drafts.begin(), drafts.end(), [](const auto& draft) { return !draft.second.empty(); });
+	const bool isWriting = state == State::Writing || state == State::Checking;
+	isExiting = isExitArmed || !(hasDraft || isWriting || !unresolvedCommits.empty());
+	isExitArmed = true;
 }
 
 void App::load()
@@ -329,7 +340,16 @@ void App::finishLoad()
 	if (request.getError() != RequestError::None)
 		return fail(getRequestErrorMessage());
 	if (status != 200)
-		return fail(getStatusMessage(status, parseErrorMessage(request.getBody()), screen == Screen::Diff));
+	{
+		const bool isRefused = screen == Screen::Commit && (status == 403 || status == 409);
+		fail(getStatusMessage(status, parseErrorMessage(request.getBody()), screen == Screen::Diff));
+		if (isRefused)
+		{
+			failureTitle = "Can't commit";
+			canRetry = false;
+		}
+		return;
+	}
 	if (!parseResponse())
 		return fail("The response could not be read. The app and the server may be different versions.");
 
@@ -337,6 +357,8 @@ void App::finishLoad()
 	request.cancel();
 	state = State::Ready;
 	scheduleRefresh(false, durationMs);
+	if (screen == Screen::Commit)
+		openReview();
 }
 
 void App::startRefresh()
@@ -381,6 +403,11 @@ std::string App::getRequestErrorMessage()
 	return std::string(message) + (detail.empty() || error == RequestError::NoWifi ? "" : " (" + detail + ")");
 }
 
+std::string App::getRefusalMessage() const
+{
+	return getStatusMessage(request.getStatus(), parseErrorMessage(request.getBody()), screen == Screen::Diff);
+}
+
 // If it returns false, the previous content has not changed
 bool App::parseResponse()
 {
@@ -402,8 +429,9 @@ bool App::parseResponse()
 		if (!parseRepoStatus(body, newStatus))
 			return false;
 		// Other files can appear before the selected one
-		const std::string selectedPath = repoStatus.files.empty() ? "" : getFile().path;
+		const std::string selectedPath = getFile() ? getFile()->path : "";
 		repoStatus = std::move(newStatus);
+		getSelection().update(repoStatus.files, repoStatus.truncated);
 		fileView.setCount(static_cast<int>(repoStatus.files.size()));
 		for (int i = 0; i < fileView.count; i++)
 			if (repoStatus.files[static_cast<size_t>(i)].path == selectedPath)
@@ -421,6 +449,14 @@ bool App::parseResponse()
 		scrollDiff(0.0f, 0.0f);
 		break;
 	}
+	case Screen::Commit:
+	{
+		CommitPreview preview;
+		if (!parseCommitPreview(body, preview))
+			return false;
+		pending.branch = std::move(preview.branch);
+		break;
+	}
 	}
 	etag = request.getEtag();
 	return true;
@@ -432,6 +468,11 @@ void App::fail(std::string message)
 	isRefreshing = false;
 	errorMessage = std::move(message);
 	state = State::Failed;
+	failureTitle = "Could not load";
+	canRetry = true;
+	// It takes the place of the review
+	if (screen == Screen::Commit)
+		gate.lock();
 }
 
 bool App::readConfig()
@@ -459,7 +500,10 @@ std::string App::getTarget() const
 	case Screen::Files:
 		return statusTarget(getRepo().id);
 	case Screen::Diff:
-		return diffTarget(getRepo().id, getFile().path);
+		// Only opened with a file selected, and the list doesn't change there
+		return diffTarget(getRepo().id, getFile()->path);
+	case Screen::Commit:
+		return commitTarget(pending.repoId, pending.snapshot);
 	default:
 		return reposTarget();
 	}
@@ -488,6 +532,10 @@ void App::goBack()
 		screen = Screen::Files;
 		patch.clear();
 	}
+	else if (screen == Screen::Commit)
+	{
+		screen = Screen::Files;
+	}
 	else
 	{
 		screen = Screen::Repos;
@@ -504,25 +552,65 @@ void App::updateList(ListView& list, const Input& input)
 	if (input.repeated & KEY_DOWN)
 		list.move(1);
 	if (input.repeated & (KEY_L | KEY_LEFT))
-		list.move(-ListView::VISIBLE_ROWS);
+		list.move(-list.rows);
 	if (input.repeated & (KEY_R | KEY_RIGHT))
-		list.move(ListView::VISIBLE_ROWS);
+		list.move(list.rows);
 
 	bool isOpened = input.down & KEY_A;
 	if (input.down & KEY_TOUCH)
 	{
-		// The first touch selects a row, and the second one opens it
-		const float y = static_cast<float>(input.touch.py) - BAR_HEIGHT - 4.0f;
-		const int row = static_cast<int>(std::floor(y / ROW_HEIGHT));
-		const int index = list.top + row;
-		if (row >= 0 && row < ListView::VISIBLE_ROWS && index < list.count)
+		const bool isFileList = screen == Screen::Files;
+		const ListHit hit = hitList(list, isFileList && hasBoxes(), static_cast<float>(input.touch.px),
+			static_cast<float>(input.touch.py));
+		switch (hit.part)
 		{
-			isOpened = index == list.selected;
-			list.move(index - list.selected);
+		case ListPart::Header:
+			getSelection().toggleAll(repoStatus.files);
+			return;
+		case ListPart::Box:
+			return toggleFile(hit.index);
+		case ListPart::Row:
+			// The first touch selects a row, and the second one opens it
+			isOpened = hit.index == list.selected;
+			list.move(hit.index - list.selected);
+			break;
+		case ListPart::Nothing:
+			break;
 		}
 	}
 	if (isOpened)
 		openSelected();
+}
+
+void App::updateFileList(const Input& input)
+{
+	// Before anything that needs files: the commit may have left none
+	if (input.down & KEY_Y && hasBoxes())
+		return startCommit();
+	if (input.down & KEY_SELECT && hasBoxes() && getFile())
+		return toggleFile(fileView.selected);
+	updateList(fileView, input);
+}
+
+void App::toggleFile(int index)
+{
+	const ChangedFile& file = repoStatus.files[static_cast<size_t>(index)];
+	if (file.blocked)
+		return showNotice({"Can't be committed", getBlockedText(*file.blocked), file.path, color::WARNING});
+	getSelection().toggle(file);
+}
+
+const ChangedFile* App::getFile() const
+{
+	const size_t index = static_cast<size_t>(fileView.selected);
+	return index < repoStatus.files.size() ? &repoStatus.files[index] : nullptr;
+}
+
+const Selection& App::findSelection() const
+{
+	static const Selection NEW;
+	const auto found = selections.find(getRepo().id);
+	return found == selections.end() ? NEW : found->second;
 }
 
 void App::openSelected()
@@ -531,6 +619,9 @@ void App::openSelected()
 	{
 		screen = Screen::Files;
 		fileView = {};
+		// The header takes the place of a row
+		if (hasBoxes())
+			fileView.rows = ListView::VISIBLE_ROWS - 1;
 		repoStatus = {};
 	}
 	else
@@ -575,7 +666,9 @@ void App::drawTop() const
 	if (state == State::Loading)
 		return drawTopMessage("Loading...", color::ACCENT, getPhaseMessage(request.getPhase()));
 	if (state == State::Failed)
-		return drawTopMessage("Could not load", color::ERROR, errorMessage);
+		return drawTopMessage(failureTitle, color::ERROR, errorMessage);
+	if (state != State::Ready || screen == Screen::Commit)
+		return drawCommitTop();
 
 	switch (screen)
 	{
@@ -585,18 +678,24 @@ void App::drawTop() const
 		return drawFileDetails();
 	case Screen::Diff:
 		return drawPatch();
+	case Screen::Commit:
+		break;
 	}
 }
 
 void App::drawBottom() const
 {
-	if (state != State::Ready)
+	if (state == State::Loading || state == State::Failed)
 	{
 		drawBar("gitaway");
-		if (state == State::Failed)
-			return drawFooter(screen == Screen::Repos ? "X Retry   START Exit" : "X Retry   B Back   START Exit");
-		return drawFooter("B Cancel   START Exit");
+		if (state == State::Loading)
+			return drawFooterText("B Cancel   START Exit");
+		if (screen == Screen::Repos)
+			return drawFooterText("X Retry   START Exit");
+		return drawFooterText(canRetry ? "X Retry   B Back   START Exit" : "B Back   START Exit");
 	}
+	if (state != State::Ready || screen == Screen::Commit)
+		return drawCommitBottom();
 
 	switch (screen)
 	{
@@ -606,7 +705,21 @@ void App::drawBottom() const
 		return drawFileList();
 	case Screen::Diff:
 		return drawDiffDetails();
+	case Screen::Commit:
+		break;
 	}
+}
+
+void App::drawFooterText(std::string_view text, u32 textColor) const
+{
+	if (isExitArmed)
+		return drawFooter("START again to exit. Unsent messages are lost", color::ERROR);
+	drawFooter(text, textColor);
+}
+
+void App::drawFooterText(std::string_view text) const
+{
+	drawFooterText(text, color::MUTED);
 }
 
 void App::drawRepoDetails() const
@@ -629,7 +742,7 @@ void App::drawFileDetails() const
 	if (repoStatus.files.empty())
 		return drawTopMessage("No changes", color::ACCENT, "Everything is committed in this repo.");
 
-	const ChangedFile& file = getFile();
+	const ChangedFile& file = *getFile();
 	float y = ui::drawParagraph(file.path, 24.0f, 60.0f, ui::BODY, color::TEXT, width, 5) + 4.0f;
 	if (file.oldPath)
 		y = ui::drawParagraph("Before: " + *file.oldPath, 24.0f, y, ui::BODY, color::MUTED, width, 2) + 4.0f;
@@ -697,23 +810,50 @@ void App::drawPatch() const
 void App::drawRepoList() const
 {
 	drawBar("Repos", std::to_string(repoList.repos.size()));
-	drawList(repoView, [this](size_t index, float y) {
+	drawList(repoView, LIST_Y, [this](size_t index, float y) {
 		ui::drawTextCut(repoList.repos[index].name, MARGIN, y + 4.0f, ui::BODY, color::TEXT,
 			ui::BOTTOM_WIDTH - 3.0f * MARGIN, ui::Cut::Start);
 	});
-	drawFooter("A Open   X Reload   L/R Page   START Exit");
+	drawFooterText("A Open   X Reload   L/R Page   START Exit");
 }
 
 void App::drawFileList() const
 {
 	drawBar(getRepo().name, std::to_string(repoStatus.total) + (repoStatus.total == 1 ? " file" : " files"));
-	drawList(fileView, [this](size_t index, float y) {
+
+	const bool hasHeader = hasBoxes() && !repoStatus.files.empty();
+	const Selection& selection = findSelection();
+	if (hasHeader)
+	{
+		const size_t checked = selection.countChecked(repoStatus.files);
+		const size_t count = repoStatus.files.size();
+		drawBox(LIST_Y, selection.getMark(repoStatus.files));
+		ui::drawText(std::to_string(checked) + " of " + std::to_string(count) + (count == 1 ? " file" : " files")
+			+ " checked", BOX_HIT_WIDTH + 2.0f, LIST_Y + 4.0f, ui::BODY, color::MUTED);
+		ui::drawRect(MARGIN, LIST_Y + ROW_HEIGHT - 2.0f, ui::BOTTOM_WIDTH - 2.0f * MARGIN, 1.0f, color::BAR);
+	}
+
+	drawList(fileView, LIST_Y + (hasHeader ? ROW_HEIGHT : 0.0f), [this, &selection](size_t index, float y) {
 		const ChangedFile& file = repoStatus.files[index];
 		const float stateX = ui::BOTTOM_WIDTH - 28.0f;
-		ui::drawTextCut(file.path, MARGIN, y + 4.0f, ui::BODY, color::TEXT, stateX - 2.0f * MARGIN, ui::Cut::Start);
+		float x = MARGIN;
+		if (hasBoxes())
+		{
+			drawBox(y, selection.isChecked(file) ? Mark::All : Mark::None, file.blocked.has_value());
+			x = BOX_HIT_WIDTH + 2.0f;
+		}
+		ui::drawTextCut(file.path, x, y + 4.0f, ui::BODY, color::TEXT, stateX - MARGIN - x, ui::Cut::Start);
 		ui::drawText(getStateLetter(file.status), stateX, y + 4.0f, ui::BODY, getStateColor(file.status));
 	});
-	drawFooter("A Open   B Back   X Reload   L/R Page", hasRefreshFailed);
+
+	if (hasRefreshFailed)
+		drawFooterText("Can't update, trying again...   B Back", color::ERROR);
+	else if (!hasBoxes())
+		drawFooterText("A Open   B Back   X Reload   L/R Page");
+	else if (unresolvedCommits.contains(getRepo().id))
+		drawFooterText("A Open  SELECT Check  Y Check commit  B Back");
+	else
+		drawFooterText("A Open  SELECT Check  Y Commit  B Back  X Reload");
 }
 
 void App::drawDiffDetails() const
@@ -729,7 +869,7 @@ void App::drawDiffDetails() const
 	ui::drawText(change, MARGIN, y, ui::BODY, getStateColor(diff.status));
 
 	if (diff.truncated)
-		ui::drawParagraph("Incomplete: the end of the diff, or of some long lines, is missing.", MARGIN, 144.0f,
+		ui::drawParagraph("Incomplete: the end of the diff, or of some long lines, is missing.", MARGIN, 134.0f,
 			ui::BODY, color::WARNING, width, 2);
 
 	const int lineCount = patch.getLineCount();
@@ -744,5 +884,20 @@ void App::drawDiffDetails() const
 			+ std::to_string(std::min(firstColumn + VISIBLE_COLUMNS, columnCount)) + " of " + std::to_string(columnCount);
 		ui::drawText(position, MARGIN, 194.0f, ui::SMALL, color::MUTED);
 	}
-	drawFooter("Pad Scroll   L/R Page   B Back   X Reload", hasRefreshFailed);
+	const ChangedFile* file = getFile();
+	if (hasBoxes() && file)
+	{
+		const bool isChecked = findSelection().isChecked(*file);
+		constexpr float BOX_Y = 166.0f;
+		drawBox(BOX_Y, isChecked ? Mark::All : Mark::None, file->blocked.has_value());
+		ui::drawText(file->blocked ? "Can't be committed" : isChecked ? "Checked" : "Not checked", BOX_HIT_WIDTH + 2.0f,
+			BOX_Y + 4.0f, ui::BODY, color::TEXT);
+	}
+
+	if (hasRefreshFailed)
+		drawFooterText("Can't update, trying again...   B Back", color::ERROR);
+	else if (hasBoxes())
+		drawFooterText("SELECT Check   L/R Page   B Back   X Reload");
+	else
+		drawFooterText("Pad Scroll   L/R Page   B Back   X Reload");
 }

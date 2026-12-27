@@ -1,0 +1,36 @@
+#pragma once
+
+#include "list_view.hpp"
+#include "selection.hpp"
+#include "ui.hpp"
+
+#include <algorithm>
+#include <string_view>
+
+// Pieces that several screens have
+
+constexpr float MARGIN = 10.0f;
+constexpr float FOOTER_Y = 218.0f;
+
+void drawBar(std::string_view title, std::string_view note = {});
+void drawFooter(std::string_view text, u32 color = ui::color::MUTED);
+void drawScrollBar(float x, float y, float height, float position, int visible, int count);
+void drawTopMessage(std::string_view title, u32 titleColor, std::string_view text, std::string_view note = {});
+// The box of a row that starts at y. A blocked one is empty and grey.
+void drawBox(float y, Mark mark, bool isBlocked = false);
+
+// Draws the selection and the scroll bar. drawRow gets the index and the y of each row.
+template <typename DrawRow>
+void drawList(const ListView& list, float listY, DrawRow drawRow)
+{
+	const int end = std::min(list.top + list.rows, list.count);
+	for (int i = list.top; i < end; i++)
+	{
+		const float y = listY + static_cast<float>(i - list.top) * ROW_HEIGHT;
+		if (i == list.selected)
+			ui::drawRect(4.0f, y, ui::BOTTOM_WIDTH - 12.0f, ROW_HEIGHT - 2.0f, ui::color::SELECTED);
+		drawRow(static_cast<size_t>(i), y);
+	}
+	drawScrollBar(ui::BOTTOM_WIDTH - 5.0f, listY, ROW_HEIGHT * static_cast<float>(list.rows),
+		static_cast<float>(list.top), list.rows, list.count);
+}

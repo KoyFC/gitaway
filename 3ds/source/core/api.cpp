@@ -83,6 +83,8 @@ bool readChangedFile(JsonReader& reader, ChangedFile& file)
 		}
 		else if (key == "version")
 			reader.readString(file.version);
+		else if (key == "blocked")
+			readOptionalString(reader, file.blocked);
 		else
 			reader.skipValue();
 	}

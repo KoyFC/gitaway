@@ -6,6 +6,10 @@ void testConfig();
 void testDnsQuery();
 void testHttpRequest();
 void testPatch();
+void testSelection();
+void testListView();
+void testReleaseGate();
+void testMessageLayout();
 
 int main()
 {
@@ -15,6 +19,10 @@ int main()
 	testDnsQuery();
 	testHttpRequest();
 	testPatch();
+	testSelection();
+	testListView();
+	testReleaseGate();
+	testMessageLayout();
 
 	if (failures > 0)
 	{

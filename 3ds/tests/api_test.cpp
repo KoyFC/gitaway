@@ -41,6 +41,7 @@ void testRepoStatus()
 	CHECK(!status.branch);
 	CHECK(status.files.size() == 4 && status.total == 300 && status.truncated);
 	CHECK(status.files[0].status == FileState::Modified && !status.files[0].oldPath);
+	CHECK(!status.files[0].blocked && !status.files[1].blocked);
 	CHECK(status.files[1].oldPath == "b.ts" && status.files[1].status == FileState::Renamed);
 	CHECK(status.files[2].status == FileState::Untracked);
 	CHECK(status.files[3].status == FileState::Unknown);
@@ -103,6 +104,10 @@ void testWriteResponses()
 	CHECK(parseFileDiff(R"({"path":"a","status":"added","kind":"binary","patch":null,"version":"01ab"})", diff));
 	CHECK(diff.version == "01ab");
 	CHECK(parseFileDiff(R"({"path":"a","status":"added","kind":"binary","patch":null})", diff) && diff.version.empty());
+
+	CHECK(parseRepoStatus(R"({"files":[{"path":"a","status":"added","blocked":"only-copy"},
+		{"path":"b","status":"added","blocked":"a code from later"}]})", status));
+	CHECK(status.files[0].blocked == "only-copy" && status.files[1].blocked == "a code from later");
 
 	CommitPreview preview;
 	CHECK(parseCommitPreview(R"({"branch":"main"})", preview) && preview.branch == "main");
