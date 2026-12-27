@@ -176,8 +176,9 @@ In every screen, START exits. If you have a message that was not committed, or a
 
 | Button | Repos | Changes | History | Files of a commit |
 | --- | --- | --- | --- | --- |
-| D-pad or circle pad, up and down | Move | Move | Move | Move |
-| D-pad or circle pad, left and right | Page | Page | Page | Page |
+| D-pad, up and down | Move | Move | Move | Move |
+| D-pad, left and right | Page | Page | Page | Page |
+| Circle pad | As the D-pad | Scroll the preview | As the D-pad | Scroll the preview |
 | L / R | Page | Other tab | Other tab | |
 | A | Open the repo | Open the diff | Open the commit | Open the diff |
 | SELECT | | Check or uncheck (1) | | |
@@ -186,6 +187,8 @@ In every screen, START exits. If you have a message that was not committed, or a
 | B | | Back to the repos | Back to the repos | Back to the history |
 
 (1) Only for a device that [can commit](#letting-a-device-commit).
+
+In Changes and in the files of a commit, the top screen shows a preview of the diff of the selected file, and A opens it in full screen. The preview arrives when you stop on a file, and in Changes it is loaded again when the file changes. In the files of a commit, the first row is **Message**, which shows the message instead.
 
 You can also touch a row to select it, and touch it again to open it. In Changes, touch the box of a file to check or uncheck it, or the first row to check or uncheck all of them.
 

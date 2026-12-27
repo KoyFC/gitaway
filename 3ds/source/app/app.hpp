@@ -6,6 +6,7 @@
 #include "list_view.hpp"
 #include "message_layout.hpp"
 #include "patch.hpp"
+#include "preview.hpp"
 #include "release_gate.hpp"
 #include "request_worker.hpp"
 #include "selection.hpp"
@@ -40,6 +41,22 @@ public:
 	void drawBottom() const;
 
 private:
+	// Lines of a diff on the top screen: all of it, or below the header of a preview
+	static constexpr int DIFF_LINES = 16;
+	static constexpr int PREVIEW_LINES = 13;
+	static constexpr float PREVIEW_Y = 34.0f;
+
+	// What the request is for while the screen is not waiting for it. There is one
+	// request at a time, so a response is always of the last thing that was asked.
+	enum class Task
+	{
+		None,
+		Refresh,
+		// Older commits
+		More,
+		Preview,
+	};
+
 	enum class Screen
 	{
 		Repos,
@@ -92,6 +109,8 @@ private:
 
 	// Cancels whatever is being asked for
 	void stopRequest();
+	// The same, but a preview is left to end, as cancelling closes the connection
+	void stopScreenRequest();
 	// Asks the server for the content of the current screen
 	void load();
 	void finishLoad();
@@ -114,8 +133,21 @@ private:
 	void updateFileList(const Input& input);
 	void toggleFile(int index);
 	void pressStart();
+	bool hasPreview() const { return screen == Screen::Files || screen == Screen::HistoryCommit; }
+	// The diff of the selected file, also while it is in full screen
+	PreviewKey getPreviewKey() const;
+	void startPreview();
+	void finishPreview();
+	void openDiff();
+
+	// In app_diff.cpp
 	void updateDiff(const Input& input);
-	void scrollDiff(float lines, float columns);
+	void scrollWithPad(const Input& input, int visibleLines);
+	void scrollDiff(float lines, float columns, int visibleLines);
+	void drawPatch(float top, int visibleLines) const;
+	void drawPreview() const;
+	void drawDiff() const;
+	void drawDiffDetails() const;
 
 	const Repo& getRepo() const { return repoList.repos[static_cast<size_t>(repoView.selected)]; }
 	// Null if there is none selected
@@ -162,16 +194,14 @@ private:
 
 	void drawRepoDetails() const;
 	void drawFileDetails() const;
-	void drawPatch() const;
 	void drawRepoList() const;
 	void drawFileList() const;
-	void drawDiffDetails() const;
 
 	Screen screen = Screen::Repos;
 	State state = State::Loading;
 	std::string errorMessage;
 
-	bool isRefreshing = false;
+	Task task = Task::None;
 	bool hasRefreshFailed = false;
 	uint64_t nextRefreshTime = 0;
 	int refreshFailures = 0;
@@ -193,7 +223,6 @@ private:
 	bool hasHistory = false;
 	// The snapshot of the list of changes that it was loaded with
 	std::string historySnapshot;
-	bool isLoadingMore = false;
 	// Why older commits could not be loaded, until it is tried again
 	std::string moreError;
 
@@ -201,8 +230,13 @@ private:
 	ListView detailsView;
 	MessageLayout detailsMessage;
 
+	// Of one file: the one in full screen, or the preview over its list
 	FileDiff diff;
 	Patch patch;
+	PreviewPlan preview;
+	// Not the one of the list
+	std::string previewEtag;
+	std::string previewError;
 	// With decimals, so that the circle pad can move slowly
 	float topLine = 0.0f;
 	float leftColumn = 0.0f;

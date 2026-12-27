@@ -14,6 +14,8 @@ namespace color = ui::color;
 
 // A drifting pad would never be released, and would block every button
 constexpr u32 CIRCLE_PAD_KEYS = KEY_CPAD_UP | KEY_CPAD_DOWN | KEY_CPAD_LEFT | KEY_CPAD_RIGHT;
+// The ones that move a list with a preview
+constexpr u32 DPAD_KEYS = KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT;
 
 constexpr char CONFIG_PATH[] = "sdmc:/3ds/gitaway/config.txt";
 constexpr size_t MAX_CONFIG_BYTES = 4096;
@@ -27,31 +29,10 @@ constexpr uint64_t MAX_REFRESH_INTERVAL_MS = 60'000;
 // Without Wi-Fi nothing is sent, and it comes back soon after opening the lid
 constexpr uint64_t WIFI_RETRY_MS = 2'000;
 
-// The grid of the diff, on the top screen
-constexpr float CELL_WIDTH = 8.0f;
-constexpr float LINE_HEIGHT = 15.0f;
-constexpr float CODE_SCALE = 0.5f;
-constexpr int VISIBLE_COLUMNS = 50;
-constexpr int VISIBLE_LINES = 16;
-
-constexpr int CIRCLE_MAX = 156;
-constexpr int CIRCLE_DEAD_ZONE = 25;
-constexpr float CIRCLE_LINES_PER_FRAME = 1.5f;
-constexpr float CIRCLE_COLUMNS_PER_FRAME = 1.5f;
-
 uint64_t getTimeMs()
 {
 	// Unlike the clock of the console, it can't be changed
 	return svcGetSystemTick() / static_cast<uint64_t>(CPU_TICKS_PER_MSEC);
-}
-
-// From -1 to 1, and more precise near the center
-float getCircleSpeed(int position)
-{
-	if (std::abs(position) < CIRCLE_DEAD_ZONE)
-		return 0.0f;
-	const float value = std::clamp(static_cast<float>(position) / CIRCLE_MAX, -1.0f, 1.0f);
-	return value * std::abs(value);
 }
 
 const char* getHttpErrorMessage(HttpError error)
@@ -128,63 +109,6 @@ std::string getStatusMessage(int status, const std::string& serverMessage, bool 
 		+ (serverMessage.empty() ? "." : ": " + serverMessage);
 }
 
-const char* getStateName(FileState state)
-{
-	switch (state)
-	{
-	case FileState::Added:
-		return "added";
-	case FileState::Modified:
-		return "modified";
-	case FileState::Deleted:
-		return "deleted";
-	case FileState::Renamed:
-		return "renamed";
-	case FileState::TypeChange:
-		return "type changed";
-	case FileState::Untracked:
-		return "untracked";
-	case FileState::Conflicted:
-		return "conflicted";
-	default:
-		return "changed";
-	}
-}
-
-// Why there are no lines to show
-const char* getEmptyDiffMessage(const FileDiff& diff)
-{
-	switch (diff.kind)
-	{
-	case DiffKind::Text:
-		break;
-	case DiffKind::Binary:
-		return "Binary or very big file: there is no text to show.";
-	case DiffKind::Symlink:
-		return "Symbolic link: its changes are not shown.";
-	case DiffKind::Submodule:
-		return "This is another repo inside this one, so its changes are not shown here.";
-	case DiffKind::Conflict:
-		return "This file has merge conflicts. Solve them on the PC to see its changes.";
-	default:
-		return "This version of the app can't show this kind of change.";
-	}
-
-	if (diff.truncated)
-		return "The diff is too big to show.";
-	switch (diff.status)
-	{
-	case FileState::Renamed:
-		return "Renamed, with no changes in its content.";
-	case FileState::Added:
-	case FileState::Untracked:
-	case FileState::Deleted:
-		return "The file is empty.";
-	default:
-		return "Its content did not change. Only its permissions did.";
-	}
-}
-
 // Why a file can't be checked. The status only has the code.
 const char* getBlockedText(const std::string& code)
 {
@@ -198,11 +122,6 @@ const char* getBlockedText(const std::string& code)
 	if (code == "filtered-file")
 		return "It uses a git filter, as Git LFS does. Commit it on the PC.";
 	return "It can't be committed from the console. Commit it on the PC.";
-}
-
-std::string getBranchText(const std::optional<std::string>& branch)
-{
-	return branch ? "Branch: " + *branch : "No branch (detached HEAD)";
 }
 
 } // namespace
@@ -222,22 +141,42 @@ void App::update(const Input& input)
 		finishWrite();
 	if (state == State::Checking && request.isFinished())
 		finishCheck();
-	if (isRefreshing && request.isFinished())
+	preview.select(getPreviewKey(), getTimeMs());
+	if (task != Task::None && request.isFinished())
 	{
-		const std::string shownEtag = etag;
-		finishRefresh();
-		isListNew = etag != shownEtag;
+		switch (task)
+		{
+		case Task::Refresh:
+		{
+			const std::string shownEtag = etag;
+			finishRefresh();
+			isListNew = etag != shownEtag;
+			break;
+		}
+		case Task::More:
+			finishLoadMore();
+			break;
+		case Task::Preview:
+			finishPreview();
+			break;
+		case Task::None:
+			break;
+		}
 	}
-	if (isLoadingMore && request.isFinished())
-		finishLoadMore();
-	if (state == State::Ready && screen == Screen::History && !isLoadingMore && moreError.empty()
-		&& history.needsMore())
-		startLoadMore();
-	// Not in the list of repos, because the server has to search all its folders.
-	// Not in the review, which keeps what it opened with.
-	if (state == State::Ready && (screen == Screen::Files || screen == Screen::Diff) && !isRefreshing
-		&& getTimeMs() >= nextRefreshTime)
-		startRefresh();
+	// A new list can have moved the selection
+	preview.select(getPreviewKey(), getTimeMs());
+	if (state == State::Ready && task == Task::None)
+	{
+		if (screen == Screen::History && moreError.empty() && history.needsMore())
+			startLoadMore();
+		// Not in the list of repos, because the server has to search all its folders.
+		// Not in the review, which keeps what it opened with.
+		else if ((screen == Screen::Files || screen == Screen::Diff) && getTimeMs() >= nextRefreshTime)
+			startRefresh();
+		// A refresh is not due again right away, so this one gets its turn
+		else if (hasPreview() && preview.isDue(getTimeMs(), input.held & DPAD_KEYS))
+			startPreview();
+	}
 
 	// After the results, so that a press on the same frame doesn't reach what they show
 	if (gate.isBlocked((input.held & ~CIRCLE_PAD_KEYS) != 0))
@@ -259,6 +198,7 @@ void App::update(const Input& input)
 		return;
 	if (input.down & KEY_X)
 	{
+		preview.retry();
 		// The review doesn't reload, and a refused commit would be refused again
 		if (screen != Screen::Commit || (state == State::Failed && canRetry))
 			load();
@@ -304,8 +244,14 @@ void App::pressStart()
 void App::stopRequest()
 {
 	request.cancel();
-	isRefreshing = false;
-	isLoadingMore = false;
+	task = Task::None;
+	preview.cancel();
+}
+
+void App::stopScreenRequest()
+{
+	if (task != Task::Preview)
+		stopRequest();
 }
 
 void App::load()
@@ -350,7 +296,7 @@ void App::finishLoad()
 
 void App::startRefresh()
 {
-	isRefreshing = true;
+	task = Task::Refresh;
 	request.start(config, getTarget(), etag);
 }
 
@@ -359,7 +305,7 @@ void App::finishRefresh()
 	const RequestError error = request.getError();
 	const int status = request.getStatus();
 	const uint64_t durationMs = request.getDurationMs();
-	isRefreshing = false;
+	task = Task::None;
 
 	// The content is not valid any more, as when the file was committed
 	if (status >= 400 && status < 500)
@@ -370,6 +316,69 @@ void App::finishRefresh()
 	scheduleRefresh(!isUpdated, durationMs);
 	if (error == RequestError::NoWifi)
 		nextRefreshTime = getTimeMs() + WIFI_RETRY_MS;
+}
+
+PreviewKey App::getPreviewKey() const
+{
+	if (screen == Screen::Files || screen == Screen::Diff)
+	{
+		const ChangedFile* file = getFile();
+		return file ? PreviewKey{diffTarget(getRepo().id, file->path), file->version} : PreviewKey{};
+	}
+	if (screen == Screen::HistoryCommit || screen == Screen::HistoryDiff)
+	{
+		const std::optional<size_t> index = getFileIndex(detailsView.selected, details.files.size());
+		// A commit never changes
+		if (index)
+			return {historyDiffTarget(getRepo().id, details.info.hash, details.files[*index].path), ""};
+	}
+	return {};
+}
+
+void App::startPreview()
+{
+	task = Task::Preview;
+	request.start(config, preview.start(), "");
+}
+
+// Nothing of the list changes, whatever happens
+void App::finishPreview()
+{
+	task = Task::None;
+	const int status = request.getStatus();
+	const bool hasAnswer = request.getError() == RequestError::None;
+	FileDiff newDiff;
+	const bool isOk = hasAnswer && status == 200 && parseFileDiff(request.getBody(), newDiff);
+	const PreviewKey key = getPreviewKey();
+	if (preview.finish(isOk))
+	{
+		// The same file keeps its place
+		if (!preview.isLoaded(key.target))
+		{
+			topLine = 0.0f;
+			leftColumn = 0.0f;
+		}
+		diff = std::move(newDiff);
+		patch.set(std::move(diff.patch).value_or(""));
+		diff.patch.reset();
+		previewEtag = request.getEtag();
+		preview.store(key, diff.version);
+		scrollDiff(0.0f, 0.0f, PREVIEW_LINES);
+	}
+	else if (preview.hasFailed(key.target))
+	{
+		if (!hasAnswer)
+			previewError = getRequestErrorMessage();
+		else if (status == 200)
+			previewError = "The response could not be read.";
+		else
+			previewError = getStatusMessage(status, parseErrorMessage(request.getBody()), true,
+				screen == Screen::HistoryCommit);
+		// The file is not in the list any more
+		if (hasAnswer && status == 404 && screen == Screen::Files)
+			nextRefreshTime = 0;
+	}
+	request.cancel();
 }
 
 void App::scheduleRefresh(bool failed, uint64_t durationMs)
@@ -437,7 +446,10 @@ bool App::parseResponse()
 		diff = std::move(newDiff);
 		patch.set(std::move(diff.patch).value_or(""));
 		diff.patch.reset();
-		scrollDiff(0.0f, 0.0f);
+		// It is also the preview when the list comes back
+		previewEtag = request.getEtag();
+		preview.store(getPreviewKey(), diff.version);
+		scrollDiff(0.0f, 0.0f, DIFF_LINES);
 		break;
 	}
 	case Screen::Commit:
@@ -464,7 +476,7 @@ bool App::parseResponse()
 		if (!parseCommitDetails(body, newDetails))
 			return false;
 		details = std::move(newDetails);
-		detailsView.setCount(static_cast<int>(details.files.size()));
+		detailsView.setCount(getCommitRows(details.files.size()));
 		layoutDetails();
 		break;
 	}
@@ -476,6 +488,9 @@ bool App::parseResponse()
 void App::fail(std::string message)
 {
 	stopRequest();
+	// The diff on screen is not valid any more
+	if (screen == Screen::Diff || screen == Screen::HistoryDiff)
+		preview.reset();
 	errorMessage = std::move(message);
 	state = State::Failed;
 	failureTitle = "Could not load";
@@ -520,8 +535,7 @@ std::string App::getTarget() const
 		// Only opened with a commit selected, and the list doesn't change there
 		return commitDetailsTarget(getRepo().id, history.getSelected()->hash);
 	case Screen::HistoryDiff:
-		return historyDiffTarget(getRepo().id, details.info.hash,
-			details.files[static_cast<size_t>(detailsView.selected)].path);
+		return getPreviewKey().target;
 	default:
 		return reposTarget();
 	}
@@ -537,7 +551,7 @@ void App::goBack()
 	}
 
 	// The previous screen still has its content
-	stopRequest();
+	stopScreenRequest();
 	hasRefreshFailed = false;
 	refreshFailures = 0;
 	etag.clear();
@@ -548,7 +562,7 @@ void App::goBack()
 	{
 	case Screen::Diff:
 		screen = Screen::Files;
-		patch.clear();
+		scrollDiff(0.0f, 0.0f, PREVIEW_LINES);
 		break;
 	case Screen::Commit:
 		screen = Screen::Files;
@@ -558,7 +572,7 @@ void App::goBack()
 		break;
 	case Screen::HistoryDiff:
 		screen = Screen::HistoryCommit;
-		patch.clear();
+		scrollDiff(0.0f, 0.0f, PREVIEW_LINES);
 		break;
 	case Screen::Repos:
 	case Screen::Files:
@@ -573,16 +587,29 @@ void App::updateList(ListView& list, const Input& input)
 	if (list.count == 0)
 		return;
 
-	if (input.repeated & KEY_UP)
+	// With a preview, the circle pad is for it, and only the D-pad moves the list.
+	// KEY_UP and the rest include both.
+	const bool isPadFree = !hasPreview();
+	if (input.repeated & (isPadFree ? KEY_UP : KEY_DUP))
 		list.move(-1);
-	if (input.repeated & KEY_DOWN)
+	if (input.repeated & (isPadFree ? KEY_DOWN : KEY_DDOWN))
 		list.move(1);
 	// In a repo, L and R change the tab
-	const bool isRepoList = screen == Screen::Repos;
-	if (input.repeated & (isRepoList ? KEY_L | KEY_LEFT : KEY_LEFT))
+	u32 pageUp = isPadFree ? KEY_LEFT : KEY_DLEFT;
+	u32 pageDown = isPadFree ? KEY_RIGHT : KEY_DRIGHT;
+	if (screen == Screen::Repos)
+	{
+		pageUp |= KEY_L;
+		pageDown |= KEY_R;
+	}
+	if (input.repeated & pageUp)
 		list.move(-list.rows);
-	if (input.repeated & (isRepoList ? KEY_R | KEY_RIGHT : KEY_RIGHT))
+	if (input.repeated & pageDown)
 		list.move(list.rows);
+	// Only over the diff of the selected file
+	const std::string target = getPreviewKey().target;
+	if (!isPadFree && preview.isLoaded(target) && !preview.hasFailed(target))
+		scrollWithPad(input, PREVIEW_LINES);
 
 	bool isOpened = input.down & KEY_A;
 	if (input.down & KEY_TOUCH)
@@ -655,13 +682,15 @@ void App::openSelected()
 		hasStatus = false;
 		history = {};
 		hasHistory = false;
+		preview.reset();
 		break;
 	case Screen::Files:
+		return openDiff();
 	case Screen::HistoryCommit:
-		screen = screen == Screen::Files ? Screen::Diff : Screen::HistoryDiff;
-		topLine = 0.0f;
-		leftColumn = 0.0f;
-		break;
+		// The message is not a file
+		if (getFileIndex(detailsView.selected, details.files.size()))
+			openDiff();
+		return;
 	case Screen::History:
 		screen = Screen::HistoryCommit;
 		details = {};
@@ -673,32 +702,42 @@ void App::openSelected()
 	load();
 }
 
-void App::updateDiff(const Input& input)
+// With what the preview has, or the request that it is making, if they are of this file
+void App::openDiff()
 {
-	float lines = -getCircleSpeed(input.circle.dy) * CIRCLE_LINES_PER_FRAME;
-	float columns = getCircleSpeed(input.circle.dx) * CIRCLE_COLUMNS_PER_FRAME;
-	// Not KEY_UP and the rest, because they include the circle pad
-	if (input.repeated & KEY_DUP)
-		lines -= 1.0f;
-	if (input.repeated & KEY_DDOWN)
-		lines += 1.0f;
-	if (input.repeated & KEY_DLEFT)
-		columns -= 4.0f;
-	if (input.repeated & KEY_DRIGHT)
-		columns += 4.0f;
-	if (input.repeated & KEY_L)
-		lines -= VISIBLE_LINES - 1;
-	if (input.repeated & KEY_R)
-		lines += VISIBLE_LINES - 1;
-	scrollDiff(lines, columns);
-}
+	const PreviewKey key = getPreviewKey();
+	const bool isLoaded = preview.isLoaded(key.target);
+	const bool isLoading = preview.isLoading(key.target);
+	screen = screen == Screen::Files ? Screen::Diff : Screen::HistoryDiff;
+	hasRefreshFailed = false;
+	refreshFailures = 0;
+	if (!isLoaded)
+	{
+		topLine = 0.0f;
+		leftColumn = 0.0f;
+		if (!isLoading)
+			return load();
+		// The preview on its way fills the screen
+		task = Task::None;
+		preview.cancel();
+		state = State::Loading;
+		etag.clear();
+		return;
+	}
 
-void App::scrollDiff(float lines, float columns)
-{
-	const int maxLine = std::max(patch.getLineCount() - VISIBLE_LINES, 0);
-	const int maxColumn = std::max(patch.getColumnCount() - VISIBLE_COLUMNS, 0);
-	topLine = std::clamp(topLine + lines, 0.0f, static_cast<float>(maxLine));
-	leftColumn = std::clamp(leftColumn + columns, 0.0f, static_cast<float>(maxColumn));
+	etag = previewEtag;
+	scrollDiff(0.0f, 0.0f, DIFF_LINES);
+	// A newer one on its way refreshes this one
+	if (isLoading)
+	{
+		task = Task::Refresh;
+		preview.cancel();
+		return;
+	}
+	stopScreenRequest();
+	scheduleRefresh(false, 0);
+	if (!preview.isFresh(key))
+		nextRefreshTime = 0;
 }
 
 void App::drawTop() const
@@ -715,14 +754,14 @@ void App::drawTop() const
 	case Screen::Repos:
 		return drawRepoDetails();
 	case Screen::Files:
-		return drawFileDetails();
+		return repoStatus.files.empty() ? drawFileDetails() : drawPreview();
 	case Screen::Diff:
 	case Screen::HistoryDiff:
-		return drawPatch();
+		return drawDiff();
 	case Screen::History:
 		return drawHistoryDetails();
 	case Screen::HistoryCommit:
-		return drawCommitMessage();
+		return getFileIndex(detailsView.selected, details.files.size()) ? drawPreview() : drawCommitMessage();
 	case Screen::Commit:
 		break;
 	}
@@ -789,77 +828,13 @@ void App::drawRepoDetails() const
 		ui::drawText("There are too many repos: some are not listed.", 24.0f, 210.0f, ui::BODY, color::WARNING);
 }
 
+// Only without changes: otherwise the top screen has the preview of one
 void App::drawFileDetails() const
 {
 	const float width = ui::TOP_WIDTH - 48.0f;
 	ui::drawTextCut(getRepo().name, 24.0f, 12.0f, ui::BODY, color::ACCENT, width, ui::Cut::Start);
 	ui::drawTextCut(getBranchText(repoStatus.branch), 24.0f, 28.0f, ui::BODY, color::MUTED, width);
-	if (repoStatus.files.empty())
-		return drawTopMessage("No changes", color::ACCENT, "Everything is committed in this repo.");
-
-	const ChangedFile& file = *getFile();
-	float y = ui::drawParagraph(file.path, 24.0f, 60.0f, ui::BODY, color::TEXT, width, 5) + 4.0f;
-	if (file.oldPath)
-		y = ui::drawParagraph("Before: " + *file.oldPath, 24.0f, y, ui::BODY, color::MUTED, width, 2) + 4.0f;
-	ui::drawText(std::string("Change: ") + getStateName(file.status), 24.0f, y, ui::BODY, getStateColor(file.status));
-
-	if (repoStatus.truncated)
-	{
-		const std::string text = "Too many changes: only " + std::to_string(repoStatus.files.size()) + " of "
-			+ std::to_string(repoStatus.total) + " files are listed.";
-		ui::drawText(text, 24.0f, 214.0f, ui::BODY, color::WARNING);
-	}
-}
-
-void App::drawPatch() const
-{
-	if (patch.getLineCount() == 0)
-		return drawTopMessage("Nothing to show", color::ACCENT, getEmptyDiffMessage(diff));
-
-	const int firstLine = static_cast<int>(topLine);
-	const int firstColumn = static_cast<int>(leftColumn);
-	const int endLine = std::min(firstLine + VISIBLE_LINES, patch.getLineCount());
-	const int endColumn = firstColumn + VISIBLE_COLUMNS;
-
-	for (int i = firstLine; i < endLine; i++)
-	{
-		const float y = static_cast<float>(i - firstLine) * LINE_HEIGHT;
-		u32 textColor = color::TEXT;
-		u32 background = color::BACKGROUND;
-		switch (patch.getType(i))
-		{
-		case PatchLineType::Added:
-			textColor = color::ADDED;
-			background = color::ADDED_BACKGROUND;
-			break;
-		case PatchLineType::Removed:
-			textColor = color::REMOVED;
-			background = color::REMOVED_BACKGROUND;
-			break;
-		case PatchLineType::Hunk:
-			textColor = color::ACCENT;
-			background = color::HUNK_BACKGROUND;
-			break;
-		case PatchLineType::Note:
-			textColor = color::MUTED;
-			break;
-		case PatchLineType::Context:
-			break;
-		}
-		if (background != color::BACKGROUND)
-			ui::drawRect(0.0f, y, ui::TOP_WIDTH, LINE_HEIGHT, background);
-
-		CellReader reader(patch.getLine(i));
-		Cell cell;
-		while (reader.next(cell) && cell.column < endColumn)
-		{
-			if (cell.column < firstColumn)
-				continue;
-			const float x = static_cast<float>(cell.column - firstColumn) * CELL_WIDTH;
-			ui::drawCell(cell.character, x, y, CELL_WIDTH * static_cast<float>(cell.width), CODE_SCALE, textColor);
-		}
-	}
-	drawScrollBar(ui::TOP_WIDTH - 3.0f, 0.0f, ui::SCREEN_HEIGHT, topLine, VISIBLE_LINES, patch.getLineCount());
+	drawTopMessage("No changes", color::ACCENT, "Everything is committed in this repo.");
 }
 
 void App::drawRepoList() const
@@ -909,51 +884,4 @@ void App::drawFileList() const
 		drawFooterText("A Open  SELECT Check  Y Check commit  L/R Tab");
 	else
 		drawFooterText("A Open  SELECT Check  Y Commit  L/R Tab  B Back");
-}
-
-void App::drawDiffDetails() const
-{
-	const float width = ui::BOTTOM_WIDTH - 2.0f * MARGIN;
-	drawBar(getRepo().name);
-
-	float y = ui::drawParagraph(diff.path, MARGIN, 32.0f, ui::BODY, color::TEXT, width, 3) + 2.0f;
-	if (diff.oldPath)
-		y = ui::drawParagraph("Before: " + *diff.oldPath, MARGIN, y, ui::SMALL, color::MUTED, width, 2) + 2.0f;
-
-	const std::string change = std::string("Change: ") + getStateName(diff.status);
-	ui::drawText(change, MARGIN, y, ui::BODY, getStateColor(diff.status));
-
-	if (diff.truncated)
-		ui::drawParagraph("Incomplete: the end of the diff, or of some long lines, is missing.", MARGIN, 134.0f,
-			ui::BODY, color::WARNING, width, 2);
-
-	const int lineCount = patch.getLineCount();
-	if (lineCount > 0)
-	{
-		const int firstLine = static_cast<int>(topLine);
-		const int firstColumn = static_cast<int>(leftColumn);
-		const int columnCount = patch.getColumnCount();
-		const std::string position = "Lines " + std::to_string(firstLine + 1) + "-"
-			+ std::to_string(std::min(firstLine + VISIBLE_LINES, lineCount)) + " of " + std::to_string(lineCount)
-			+ "    Columns " + std::to_string(firstColumn + 1) + "-"
-			+ std::to_string(std::min(firstColumn + VISIBLE_COLUMNS, columnCount)) + " of " + std::to_string(columnCount);
-		ui::drawText(position, MARGIN, 194.0f, ui::SMALL, color::MUTED);
-	}
-	// A diff of the history has no box
-	const ChangedFile* file = screen == Screen::Diff ? getFile() : nullptr;
-	if (hasBoxes() && file)
-	{
-		const bool isChecked = findSelection().isChecked(*file);
-		constexpr float BOX_Y = 166.0f;
-		drawBox(BOX_Y, isChecked ? Mark::All : Mark::None, file->blocked.has_value());
-		ui::drawText(file->blocked ? "Can't be committed" : isChecked ? "Checked" : "Not checked", BOX_HIT_WIDTH + 2.0f,
-			BOX_Y + 4.0f, ui::BODY, color::TEXT);
-	}
-
-	if (hasRefreshFailed)
-		drawFooterText("Can't update, trying again...   B Back", color::ERROR);
-	else if (hasBoxes() && screen == Screen::Diff)
-		drawFooterText("SELECT Check   L/R Page   B Back   X Reload");
-	else
-		drawFooterText("Pad Scroll   L/R Page   B Back   X Reload");
 }

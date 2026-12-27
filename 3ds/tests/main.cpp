@@ -7,6 +7,7 @@ void testConfig();
 void testDnsQuery();
 void testHttpRequest();
 void testPatch();
+void testPreview();
 void testSelection();
 void testListView();
 void testReleaseGate();
@@ -21,6 +22,7 @@ int main()
 	testDnsQuery();
 	testHttpRequest();
 	testPatch();
+	testPreview();
 	testSelection();
 	testListView();
 	testReleaseGate();

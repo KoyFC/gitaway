@@ -101,7 +101,8 @@ void App::sendCommit()
 
 	// Before sending, so that there is no commit that can't be asked about
 	unresolvedCommits[pending.repoId] = operation;
-	isRefreshing = false;
+	// A commit never waits for anything
+	stopRequest();
 	state = State::Writing;
 	request.start(config, COMMIT_POST_TARGET, "",
 		commitBody(pending.repoId, pending.snapshot, pending.versions, getDraft(), operation));
@@ -131,7 +132,7 @@ void App::finishWrite()
 // Stops the commit if it has not been made, and tells if it was
 void App::startCheck()
 {
-	isRefreshing = false;
+	stopRequest();
 	state = State::Checking;
 	request.start(config, CANCEL_TARGET, "", cancelBody(pending.repoId, unresolvedCommits[pending.repoId]));
 	gate.lock();
@@ -177,7 +178,7 @@ void App::commitFailed(std::string reason)
 
 void App::showNotice(Notice newNotice)
 {
-	stopRequest();
+	stopScreenRequest();
 	notice = std::move(newNotice);
 	state = State::Notice;
 	gate.lock();

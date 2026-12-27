@@ -23,6 +23,7 @@ void drawTopMessage(std::string_view title, u32 titleColor, std::string_view tex
 void drawBox(float y, Mark mark, bool isBlocked = false);
 
 std::string_view getStateLetter(FileState state);
+std::string getBranchText(const std::optional<std::string>& branch);
 u32 getStateColor(FileState state);
 // Draws the selection and the scroll bar. drawRow gets the index and the y of each row.
 template <typename DrawRow>

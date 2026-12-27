@@ -106,3 +106,8 @@ u32 getStateColor(FileState state)
 		return color::UNSTAGED;
 	}
 }
+
+std::string getBranchText(const std::optional<std::string>& branch)
+{
+	return branch ? "Branch: " + *branch : "No branch (detached HEAD)";
+}

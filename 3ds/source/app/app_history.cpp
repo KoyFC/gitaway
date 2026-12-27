@@ -39,7 +39,7 @@ void App::showTab(Tab tab)
 	if (target == screen)
 		return;
 
-	stopRequest();
+	stopScreenRequest();
 	hasRefreshFailed = false;
 	refreshFailures = 0;
 	etag.clear();
@@ -56,7 +56,7 @@ void App::showTab(Tab tab)
 
 void App::startLoadMore()
 {
-	isLoadingMore = true;
+	task = Task::More;
 	// From the first commit, so that new ones don't move the pages
 	request.start(config, historyTarget(getRepo().id, history.commits.front().hash, history.commits.size()), "");
 }
@@ -64,7 +64,7 @@ void App::startLoadMore()
 // A failure keeps the commits that are listed
 void App::finishLoadMore()
 {
-	isLoadingMore = false;
+	task = Task::None;
 	HistoryPage page;
 	if (request.getError() == RequestError::None && request.getStatus() == 200 && parseHistory(request.getBody(), page))
 		history.append(std::move(page));
@@ -118,7 +118,7 @@ void App::drawHistoryList() const
 
 	if (!moreError.empty())
 		drawFooterText(moreError, color::ERROR);
-	else if (isLoadingMore)
+	else if (task == Task::More)
 		drawFooterText("Loading more...   A Open   B Back");
 	else
 		drawFooterText("A Open   B Back   X Reload   L/R Tab");
@@ -148,13 +148,22 @@ void App::drawCommitFiles() const
 	drawBar("Commit " + details.info.shortHash,
 		details.truncated ? std::to_string(details.files.size()) + " of " + count : count);
 	if (details.files.empty())
-		ui::drawText("This commit changes no files.", MARGIN, LIST_Y + 4.0f, ui::BODY, color::MUTED);
+		ui::drawText("This commit changes no files.", MARGIN, LIST_Y + ROW_HEIGHT + 4.0f, ui::BODY, color::MUTED);
 
-	drawList(detailsView, LIST_Y, [this](size_t index, float y) {
-		const ChangedFile& file = details.files[index];
+	drawList(detailsView, LIST_Y, [this](size_t row, float y) {
+		const std::optional<size_t> index = getFileIndex(static_cast<int>(row), details.files.size());
+		if (!index)
+		{
+			ui::drawText("Message", MARGIN, y + 4.0f, ui::BODY, color::ACCENT);
+			return;
+		}
+		const ChangedFile& file = details.files[*index];
 		const float stateX = ui::BOTTOM_WIDTH - 28.0f;
 		ui::drawTextCut(file.path, MARGIN, y + 4.0f, ui::BODY, color::TEXT, stateX - 2.0f * MARGIN, ui::Cut::Start);
 		ui::drawText(getStateLetter(file.status), stateX, y + 4.0f, ui::BODY, getStateColor(file.status));
 	});
-	drawFooterText("A Open   B Back   X Reload");
+	if (getFileIndex(detailsView.selected, details.files.size()))
+		drawFooterText("A Open   B Back   X Reload   Pad Scroll");
+	else
+		drawFooterText("B Back   X Reload");
 }
