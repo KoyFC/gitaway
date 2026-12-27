@@ -4,7 +4,7 @@ A Nintendo 3DS homebrew app for checking and tweaking the code on your PC while 
 
 ## Current status
 
-You can view the changes and the history of the repos of your PC on the 3DS, at home or away from it, and commit from it. The connection is encrypted with [Tailscale](https://tailscale.com). A device can only read until you [let it write](#letting-a-device-commit).
+You can view the changes and the history of the repos of your PC on the 3DS, at home or away from it, and commit from it. The connection is encrypted with [Tailscale](https://tailscale.com), or with TLS in [the local network](#local-network). A device can only read until you [let it write](#letting-a-device-commit).
 
 - **Server:** lists repos, changed files, diffs and past commits, and creates commits.
 - **3DS client:** shows them, with colors for the added and removed lines, and lets you choose what goes in a commit.
@@ -55,7 +55,7 @@ The web page can give write permission, so only the PC itself can open it. A com
 
 - **Server:** Node 24 or later, npm and git. Committing needs a git with `git hook list` (tested with 2.56.1): with an older one, the app says to update git.
 - **3DS client:** devkitPro with devkitARM, libctru, citro2d, citro3d and the 3DS tools, with the `DEVKITPRO` and `DEVKITARM` variables set. The first build also needs git, curl, CMake and Internet access, to download [its libraries](#libraries-of-the-3ds-client).
-- **Connection:** a Tailscale account, with Tailscale running on the PC.
+- **Connection:** a Tailscale account, with Tailscale running on the PC. To use it only at home, [the local network](#local-network) is enough.
 
 ## Commands
 
@@ -108,7 +108,7 @@ Restart the server after any change to the file. To revoke a key, delete its dev
 
 Repos are searched up to 4 levels below each root, including the ones inside other repos. Symbolic links and `node_modules` are skipped.
 
-The server listens on `127.0.0.1:8420`, so only the PC itself can reach it, and Tailscale brings the connections of the 3DS there. Leave it like that: with `GITAWAY_HOST` on any other address, the key and your code travel unencrypted. `GITAWAY_PORT` changes the port.
+The server listens on `127.0.0.1:8420`, so only the PC itself can reach it, unless you turn on [the local network](#local-network), which opens another port. Tailscale brings the connections of the 3DS to `127.0.0.1:8420`. Leave it like that: with `GITAWAY_HOST` on any other address, the key and your code travel unencrypted. `GITAWAY_PORT` changes the port.
 
 ### Letting a device commit
 
@@ -122,7 +122,7 @@ It applies to **every repo under `roots`**. To take it back, delete `"write": tr
 
 ## Using the 3DS client
 
-You need a 3DS that can run homebrew. The console joins your Tailscale network as one more device, so it works at home and on any other Wi-Fi without changing anything. No port is opened in the router.
+You need a 3DS that can run homebrew. The console joins your Tailscale network as one more device, so it works at home and on any other Wi-Fi without changing anything. No port is opened in the router. At home, it can also connect to the PC through [the local network](#local-network), with or without Tailscale.
 
 ### Tailscale
 
@@ -168,7 +168,7 @@ The PC has to be on and not sleeping. Don't use `tailscale funnel`, which would 
    ```
 
    `server` must be an IPv4 address, not a name. The app never shows the address or the keys on screen.
-3. Open gitaway from the Homebrew Launcher, and press A on your PC in the list of computers. When it shows your repos, delete the `tailscale_key` line: the console already has its own identity, in `tailscale.state`.
+3. Open gitaway from the Homebrew Launcher, and press A on your PC under **Tailscale** in the list of computers. When it shows your repos, delete the `tailscale_key` line: the console already has its own identity, in `tailscale.state`.
 
 ### Several computers
 
@@ -187,21 +187,120 @@ server=100.64.0.2:8420
 ```
 
 - A name has up to 32 characters, and two computers can't share a name or a key.
-- In a block, `server` is optional. A computer without it is only reached where the console finds it in the local network.
+- In a block, `server` is optional. A computer without it is only reached in [the local network](#local-network).
 - With blocks, every `server`, `key` and `allow_http` line goes below a `computer` line. A file without them is one computer, named "PC".
 - Each computer needs its own [server](#configuration), its own key (run `device:add` on it) and, over Tailscale, its own `tailscale serve`. Add its address to the grant of the console too: `"dst": ["100.64.0.1", "100.64.0.2"]`.
 - The key of a computer is only sent to that one. Choosing another one with Tailscale joins the network again, which takes a few seconds.
+
+### Local network
+
+At home, the console can find your PC and connect to it directly. The connection is encrypted with TLS, with a secret made from the key of the device. There is nothing new to type on the console. It is off until you turn it on in each PC.
+
+#### Turn it on
+
+1. Find the name of the network card of the PC, Wi-Fi or cable. It is the one with the address of your home network, such as `wlp3s0` with `192.168.1.20`:
+
+   ```bash
+   ip -4 -br addr
+   ```
+
+2. Add `lan` to `config.json`, with that name. Don't name the card of a VPN or of containers.
+
+   ```json
+   {
+     "roots": ["/home/you/projects"],
+     "devices": [{ "name": "3ds", "keyHash": "..." }],
+     "lan": { "interface": "wlp3s0" }
+   }
+   ```
+
+   The server follows the card, not your home network: on a café, work or hotel Wi-Fi that gives the card a private address, it listens there too. On a PC that travels, delete `lan` if you don't want that.
+3. Restart the server. It keeps listening on `127.0.0.1` for Tailscale, and it also prints:
+
+   ```text
+   Answering on the local network (wlp3s0, TCP port 8421)
+   Devices can find this server on the local network (UDP port 8421)
+   ```
+
+4. Check the firewall. `firewall-cmd --get-active-zones` shows the zone of the card. The `FedoraWorkstation` zone already lets these ports in. In another zone, open them:
+
+   ```bash
+   sudo firewall-cmd --permanent --zone=<zone> --add-port=8421/tcp --add-port=8421/udp
+   sudo firewall-cmd --reload
+   ```
+
+   With another firewall, allow TCP 8421 (or your `port`) and UDP 8421.
+
+`"port"` in `lan` changes the TCP port: then open that one for TCP. The search always uses UDP 8421.
+
+The server only listens while the card has a private address (`10.x.x.x`, `172.16.x.x` to `172.31.x.x` or `192.168.x.x`), and only answers the devices of that network. Until then, it prints this, and it checks again every few seconds:
+
+```text
+Local network: waiting for wlp3s0 to have a private IPv4 address
+```
+
+If another program has the port, it prints `Local network: can't listen on TCP port 8421 (EADDRINUSE). Trying again`, or the same with `UDP`.
+
+#### On the SD card
+
+A `config.txt` that works with Tailscale needs no change: the computer also shows under **Local network** when it answers. A computer that you only use at home needs a `computer` line and its key, and no `server`:
+
+```ini
+computer=Desktop
+key=<device key of Desktop>
+```
+
+The app looks for your computers when it opens, and when you press X. A guest Wi-Fi, a router that keeps its devices apart (client isolation) or a VPN on the PC can stop it. Tailscale still works then.
+
+#### What others in your network can see and do
+
+This applies to whatever network the PC or the console joins, not only to yours at home. The console asks on any Wi-Fi it is on.
+
+- **The search:** the console sends a question to the whole network. It shows that something is looking for gitaway, and for how many computers. It has no keys or names, and it is different every time.
+- **The answer:** the PC only answers a question made with the key of one of its devices. Others get nothing from UDP 8421.
+- **A repeated question:** the server ignores one that it has already answered. It only remembers the last 4096, until it restarts. A question recorded where this PC did not see it, or that it has forgotten, can get an answer. That tells that this PC knows that device, and nothing else.
+- **The open port:** anyone can see that TCP 8421 speaks TLS. Without a key, the handshake fails, and nothing of the API answers.
+- **A false PC:** someone can copy the answer of your PC from another address. The console starts a handshake with it, which it can't complete, so it never gets the key or a request. But enough copies can keep the console from reaching your PC.
+- **Someone in the middle** can stop or delay the connection, but not read it or change it.
+- **Taking up the server:** it has limits of connections and of questions a second, and a few machines can use them all up, so your console can't get in. A flood can also keep one CPU core busy. In tests on the PC itself, the server kept answering on `127.0.0.1`, which Tailscale uses.
+
+#### Keep `config.json` private
+
+`config.json` only has the hash of each key, and the API does not accept it. **But in the local network, the hash is enough to pass for your PC.** Whoever can read that file and is in a network with your console can make the console send them the key, and then use it. Don't put the file in shared dotfiles or in backups that others can read.
+
+If it may have leaked, change the key:
+
+1. Delete the device from `devices`.
+2. Run `npm run device:add -- 3ds` again, and add `"write": true` if it had it.
+3. Restart the server.
+4. Put the new key in `config.txt`.
+
+#### Turn it off
+
+Delete `lan` from `config.json` and restart the server.
+
+### Unencrypted connection (`allow_http`)
+
+The console can also connect to the local address of the PC with no encryption at all: **anyone in the same network could read the key and your code, and use the key, to commit too if it can write.** It is only kept for older setups. Use the encrypted connection above.
+
+It needs the server started with `GITAWAY_HOST=<address of the PC>`, and a `server` with that private address and `allow_http=yes` in `config.txt`. In the list it shows as **Not encrypted**, and the app never selects it by itself.
+
+To move from it to the encrypted connection:
+
+1. [Turn the local network on](#turn-it-on), and start the server without `GITAWAY_HOST`.
+2. In `config.txt`, delete `server` and `allow_http`, and put a `computer` line above the key if there is none.
+3. [Change the key](#keep-configjson-private), as it has travelled unencrypted.
 
 ### If you lose the console
 
 The SD card has the keys of the device and the identity of the console, all unencrypted. Revoke them:
 
-1. First the keys: on **each computer** of `config.txt`, delete the device from `~/.config/gitaway/config.json` and restart the server.
-2. Then the console: in [Machines](https://console.tailscale.com/admin/machines), remove `gitaway-3ds`. It can't reach your computers any more.
+1. First the keys: on **each computer** of `config.txt`, one by one, delete the device from `~/.config/gitaway/config.json` and restart the server. In your local network, this is the only step that stops the console.
+2. Then, if it used Tailscale: in [Machines](https://console.tailscale.com/admin/machines), remove `gitaway-3ds`. It can't reach your computers through Tailscale any more.
 
 To use it again, or another console, delete `/3ds/gitaway/tailscale.state` and repeat the steps with new keys.
 
-Until you revoke them, whoever has the SD card can, while the PC is on:
+Until you revoke them, whoever has the SD card can, while the PC is on and they can reach it:
 
 - **With any key, also a read-only one:** read the changes of your repos and the whole history of the branch that is checked out in each one, including what was merged into it. That includes passwords or keys that were committed once and deleted in a later commit.
 - **With a key that can write:** also create commits with your name, from the changes that are already in your repos. They are signed if git signs your commits and the signing key is unlocked.
@@ -210,24 +309,21 @@ A key that can write can't edit files, push, discard your changes on the disk or
 
 ### What is exposed
 
-- **To the Internet:** nothing. The server is only in your Tailscale network.
-- **To the devices of your network that the rules allow:** without a key, only `/api/health`, which just says that it works, and errors. After several wrong keys, the next ones are rejected for a while, and only the right key is accepted. The size and the duration of the requests are limited.
+- **To the Internet:** nothing.
+- **To your local network:** nothing, unless you turn on [the local network](#what-others-in-your-network-can-see-and-do) or use `allow_http`.
+- **To the devices of your Tailscale network that the rules allow:** without a key, only `/api/health`, which just says that it works, and errors. After several wrong keys, the next ones are rejected for a while, and only the right key is accepted. The size and the duration of the requests are limited.
 - **To Tailscale:** the names, addresses and connection times of your devices. The content is encrypted between the 3DS and the PC, also when it goes through one of its relays.
 
-The app writes the key only in a connection that is already open inside the encrypted tunnel, so it is never sent to another address, or if the console was removed from the network.
-
-### Without Tailscale
-
-At home, the console can also connect directly to the PC, but **nothing is encrypted**: anyone in the same network could read the key and your code, and use the key, to commit too if it can write. If you accept it, start the server with `GITAWAY_HOST=<address of the PC>`, and use that address with `allow_http=yes` in `config.txt`. It only works with private addresses (`10.x.x.x`, `172.16.x.x` to `172.31.x.x` and `192.168.x.x`).
+Over Tailscale, the app writes the key only in a connection that is already open inside the encrypted tunnel, so it is never sent to another address, or if the console was removed from the network. In the local network, it writes it only after the other end has shown in the TLS handshake that it has the secret of that key. Only `allow_http` sends it unencrypted.
 
 ### Controls
 
 The first screen is **Computers**, with the computers of `config.txt` in two parts:
 
-- **Local network:** the ones that answer on this Wi-Fi, over an encrypted connection ("Encrypted"), and the ones whose `server` is used with `allow_http=yes` ("Not encrypted"). The app looks for them when it opens, only for the computers of `config.txt`, and only the ones with `lan` in their server config answer. That setup is not described here yet.
+- **Local network:** first the ones of `config.txt` that answer on this Wi-Fi ("Encrypted"), and then the ones with `allow_http=yes` ("Not encrypted"). See [Local network](#local-network).
 - **Tailscale:** the ones with a Tailscale address. The console joins the network only when you choose one of them.
 
-Nothing connects until you choose one. The top screen says if the selected one is connected, or why it could not be.
+Nothing connects until you choose one. An unencrypted one is never selected by itself. The top screen says if the selected one is connected, or why it could not be.
 
 | Button | Computers |
 | --- | --- |
@@ -351,13 +447,13 @@ A repo or a file can't be committed from the console in these cases. The app say
 | [libts3ds](https://github.com/cadl/libts3ds), with the changes in `3ds/libts3ds/gitaway.patch` | Tailscale | MIT |
 | [WireGuard for lwIP](https://github.com/smartalock/wireguard-lwip) and [lwIP](https://github.com/lwip-tcpip/lwip), in libts3ds | Encrypted tunnel | BSD-3-Clause |
 | [cJSON](https://github.com/DaveGamble/cJSON), in libts3ds | Messages of Tailscale | MIT |
-| [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) 4.1 LTS | Connection to the relays | Apache-2.0 |
+| [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) 4.1 LTS | Connection to the relays and in the local network | Apache-2.0 |
 
 The changes to libts3ds let every wait be cancelled, verify the relays with the current Mbed TLS, take the time from Tailscale and use the relay of the PC.
 
 ## API
 
-Every route except `/api/health` needs the header `Authorization: Bearer <key>`. All the examples use these variables:
+Every route except `/api/health` needs the header `Authorization: Bearer <key>`. In the local network, the same API answers over TLS 1.2 with a pre-shared key, and the header has to be of the same device as the handshake. All the examples use these variables:
 
 ```bash
 GITAWAY=http://127.0.0.1:8420
