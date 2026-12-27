@@ -186,7 +186,13 @@ void RequestWorker::runJob(const Job& job)
 	// A connection, or a network, is only for the server that it was opened for
 	if (job.computer.address != connected.address || job.computer.port != connected.port
 		|| job.authKey != connectedAuthKey)
+	{
 		disconnectAll();
+		failureCount = 0;
+	}
+	// Two computers can be on the same server, with their own keys
+	else if (job.computer.key != connected.key)
+		disconnect();
 	connected = job.computer;
 	connectedAuthKey = job.authKey;
 	// A write never uses a connection that may be closed

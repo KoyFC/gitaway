@@ -161,6 +161,11 @@ bool isTailscaleAddress(uint32_t address)
 	return address >> 22 == 0x6440'0000 >> 22;
 }
 
+bool isSameServer(const Computer& computer, const Computer& other)
+{
+	return computer.address == other.address && computer.port == other.port && computer.key == other.key;
+}
+
 std::string formatAddress(uint32_t address)
 {
 	std::string text;

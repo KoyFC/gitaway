@@ -18,6 +18,9 @@ struct Computer
 	std::string key;
 };
 
+// If what was loaded from one is also of the other. The name doesn't matter.
+bool isSameServer(const Computer& computer, const Computer& other);
+
 struct Config
 {
 	static constexpr size_t MAX_COMPUTERS = 8;

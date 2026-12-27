@@ -168,14 +168,35 @@ The PC has to be on and not sleeping. Don't use `tailscale funnel`, which would 
    ```
 
    `server` must be an IPv4 address, not a name. The app never shows the address or the keys on screen.
-3. Open gitaway from the Homebrew Launcher. When it shows your repos, delete the `tailscale_key` line: the console already has its own identity, in `tailscale.state`.
+3. Open gitaway from the Homebrew Launcher, and press A on your PC in the list of computers. When it shows your repos, delete the `tailscale_key` line: the console already has its own identity, in `tailscale.state`.
+
+### Several computers
+
+The app can keep up to 8, and you choose one when you open it. Give each one its own block, which starts with `computer=` and the name to show:
+
+```ini
+tailscale_key=<auth key>
+
+computer=Desktop
+key=<device key of Desktop>
+server=100.64.0.1:8420
+
+computer=Laptop
+key=<device key of Laptop>
+server=100.64.0.2:8420
+```
+
+- A name has up to 32 characters, and two computers can't share a name or a key.
+- With blocks, every `server`, `key` and `allow_http` line goes below a `computer` line. A file without them is one computer, named "PC".
+- Each computer needs its own [server](#configuration), its own key (run `device:add` on it) and, over Tailscale, its own `tailscale serve`. Add its address to the grant of the console too: `"dst": ["100.64.0.1", "100.64.0.2"]`.
+- The key of a computer is only sent to that one. Choosing another one with Tailscale joins the network again, which takes a few seconds.
 
 ### If you lose the console
 
-The SD card has the key of the device and the identity of the console, both unencrypted. Revoke both:
+The SD card has the keys of the device and the identity of the console, all unencrypted. Revoke them:
 
-1. First the key: delete the device from `~/.config/gitaway/config.json` and restart the server.
-2. Then the console: in [Machines](https://console.tailscale.com/admin/machines), remove `gitaway-3ds`. It can't reach the PC any more.
+1. First the keys: on **each computer** of `config.txt`, delete the device from `~/.config/gitaway/config.json` and restart the server.
+2. Then the console: in [Machines](https://console.tailscale.com/admin/machines), remove `gitaway-3ds`. It can't reach your computers any more.
 
 To use it again, or another console, delete `/3ds/gitaway/tailscale.state` and repeat the steps with new keys.
 
@@ -200,6 +221,18 @@ At home, the console can also connect directly to the PC, but **nothing is encry
 
 ### Controls
 
+The first screen is **Computers**, with the computers of `config.txt` and how each one is reached: "Tailscale" or "Local network, not encrypted". Nothing connects until you choose one. The top screen says if the selected one is connected, or why it could not be.
+
+| Button | Computers |
+| --- | --- |
+| D-pad or circle pad | Move |
+| L / R | Page |
+| A | Connect and show its repos |
+| B | Cancel while it connects |
+| X | Read `config.txt` again |
+
+B in the list of repos goes back to the computers. The connection stays open, so choosing the same one again is immediate; choosing another one closes it. What you had checked, your messages and the commits without an answer are kept for each computer.
+
 A repo has two tabs, **Changes** and **History**. Press L or R, or touch a tab, to change between them. Each one keeps its place.
 
 In every screen, START exits. If you have a message that was not committed, or a commit whose result is not known, press it twice.
@@ -214,7 +247,7 @@ In every screen, START exits. If you have a message that was not committed, or a
 | SELECT | | Check or uncheck (1) | | |
 | Y | | Commit (1) | | |
 | X | Reload | Reload | Reload | Reload |
-| B | | Back to the repos | Back to the repos | Back to the history |
+| B | Back to the computers | Back to the repos | Back to the repos | Back to the history |
 
 (1) Only for a device that [can commit](#letting-a-device-commit).
 
@@ -222,7 +255,7 @@ In Changes and in the files of a commit, the top screen shows a preview of the d
 
 You can also touch a row to select it, and touch it again to open it. In Changes, touch the box of a file to check or uncheck it, or the first row to check or uncheck all of them.
 
-While something loads, B cancels it. After an error, X tries again, except when the server refuses a commit before the review ("Can't commit"): then B goes back.
+While something loads, B cancels it. After an error, X tries again (in Computers, A does, and X reads `config.txt` again), except when the server refuses a commit before the review ("Can't commit"): then B goes back.
 
 In a diff:
 
@@ -262,7 +295,7 @@ The app remembers an unanswered commit only while it is open. If you close it fi
 
 ### How a commit works
 
-- **What starts checked:** every file that can be committed. Your choice is kept, for each repo, while the app is open, and new files appear checked. There is one exception: after a list that was cut at 200 files, a file that was not in it appears unchecked if you had left any of that list unchecked, as it could have been hidden.
+- **What starts checked:** every file that can be committed. Your choice is kept, for each repo of each computer, while the app is open, and new files appear checked. There is one exception: after a list that was cut at 200 files, a file that was not in it appears unchecked if you had left any of that list unchecked, as it could have been hidden.
 - **What goes in:** the last commit plus the checked files, each one as it is on the disk. Git still converts line endings as your settings say.
 - **Unchecked files** are left as they are, also what git already had added for them. It does not go in the commit.
 - **A file that was already staged** (with `git add`) goes in as it is on the disk. If the staged version was different, git's staging area is updated to match the commit, and the server prints the id of the replaced version:
@@ -280,7 +313,7 @@ The app remembers an unanswered commit only while it is open. If you close it fi
 ### Limits
 
 - The Tailscale library of the console is a young unofficial project. It is not made or reviewed by Tailscale.
-- Joining the network takes a few seconds each time the app is opened. Networks that need a web page to log in don't work.
+- Joining the network takes a few seconds when you first connect, and again when you choose another computer. Networks that need a web page to log in don't work.
 - Very big diffs and lines are cut by the server, and the app shows a warning.
 - Characters that are not in the font of the console, such as emojis, are shown as a replacement symbol.
 - Control characters are shown like in git: `^M` at the end of a line is a Windows line ending.

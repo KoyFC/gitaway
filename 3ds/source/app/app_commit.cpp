@@ -30,19 +30,12 @@ std::string getCommitText(size_t files, const std::string& branch)
 
 } // namespace
 
-const std::string& App::getDraft() const
-{
-	static const std::string NONE;
-	const auto found = drafts.find(pending.repoId);
-	return found == drafts.end() ? NONE : found->second;
-}
-
 void App::startCommit()
 {
 	pending = {};
 	pending.repoId = getRepo().id;
 	pending.repoName = getRepo().name;
-	if (unresolvedCommits.contains(pending.repoId))
+	if (!kept.getUnresolved(getRef(pending.repoId)).empty())
 		return startCheck();
 
 	// Fixed here, from what is on screen
@@ -78,7 +71,7 @@ void App::editMessage()
 	needsKeyboard = false;
 	const std::optional<std::string> message = askCommitMessage(getDraft());
 	if (message)
-		drafts[pending.repoId] = *message;
+		kept.setDraft(getRef(pending.repoId), *message);
 	// The buttons that closed the keyboard can still be held
 	gate.lock();
 	if (getDraft().empty())
@@ -101,7 +94,7 @@ void App::sendCommit()
 	}
 
 	// Before sending, so that there is no commit that can't be asked about
-	unresolvedCommits[pending.repoId] = operation;
+	kept.setUnresolved(getRef(pending.repoId), operation);
 	// A commit never waits for anything
 	stopRequest();
 	state = State::Writing;
@@ -135,7 +128,7 @@ void App::startCheck()
 {
 	stopRequest();
 	state = State::Checking;
-	send(CANCEL_TARGET, "", cancelBody(pending.repoId, unresolvedCommits[pending.repoId]));
+	send(CANCEL_TARGET, "", cancelBody(pending.repoId, kept.getUnresolved(getRef(pending.repoId))));
 	gate.lock();
 }
 
@@ -166,8 +159,7 @@ void App::showUnknown(std::string reason)
 
 void App::commitDone(const std::string& hash)
 {
-	unresolvedCommits.erase(pending.repoId);
-	drafts.erase(pending.repoId);
+	kept.forgetCommit(getRef(pending.repoId));
 	// They are of changes that can be committed now, and would show again for a moment
 	diffCache.clear();
 	preview.reset();
@@ -176,7 +168,7 @@ void App::commitDone(const std::string& hash)
 
 void App::commitFailed(std::string reason)
 {
-	unresolvedCommits.erase(pending.repoId);
+	kept.forgetUnresolved(getRef(pending.repoId));
 	showNotice({"Not committed", std::move(reason), "Your message is kept.", color::ERROR, true});
 }
 
@@ -251,10 +243,9 @@ void App::drawReview() const
 	const float scale = review.isSmall ? ui::SMALL : ui::BODY;
 	float y = MESSAGE_Y;
 	// As it will look in the history. What is sent is the draft, as written.
-	const auto draft = drafts.find(pending.repoId);
-	const std::optional<TitleBadge> badge = draft == drafts.end()
-			|| getTitleIndent(draft->second, MESSAGE_WIDTH).skip == 0 ? std::nullopt
-		: getTitleBadge(getMessageTitle(draft->second), scale, MESSAGE_WIDTH);
+	const std::string& draft = getDraft();
+	const std::optional<TitleBadge> badge = getTitleIndent(draft, MESSAGE_WIDTH).skip == 0 ? std::nullopt
+		: getTitleBadge(getMessageTitle(draft), scale, MESSAGE_WIDTH);
 	for (const MessageLine& line : review.lines)
 	{
 		float x = 24.0f;

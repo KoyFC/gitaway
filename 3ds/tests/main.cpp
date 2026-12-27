@@ -8,6 +8,7 @@ void testConventionalCommit();
 void testDiffCache();
 void testDnsQuery();
 void testHttpRequest();
+void testKeptRepos();
 void testPatch();
 void testPreview();
 void testSelection();
@@ -25,6 +26,7 @@ int main()
 	testDiffCache();
 	testDnsQuery();
 	testHttpRequest();
+	testKeptRepos();
 	testPatch();
 	testPreview();
 	testSelection();

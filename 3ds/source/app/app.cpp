@@ -17,9 +17,6 @@ constexpr u32 CIRCLE_PAD_KEYS = KEY_CPAD_UP | KEY_CPAD_DOWN | KEY_CPAD_LEFT | KE
 // The ones that move a list with a preview
 constexpr u32 DPAD_KEYS = KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT;
 
-constexpr char CONFIG_PATH[] = "sdmc:/3ds/gitaway/config.txt";
-constexpr size_t MAX_CONFIG_BYTES = 4096;
-
 // Counted from the end of the last one
 constexpr uint64_t REFRESH_INTERVAL_MS = 5'000;
 // On a slow network, it waits this many times what the last one took
@@ -132,8 +129,12 @@ void App::update(const Input& input)
 	bool isListNew = false;
 	if (state == State::Loading && request.isFinished())
 	{
+		const Screen shown = screen;
 		finishLoad();
 		isListNew = isRepoTab() || screen == Screen::HistoryCommit;
+		// The press was for the list of computers
+		if (shown == Screen::Computers && screen == Screen::Repos)
+			isListNew = true;
 	}
 	if (needsKeyboard)
 		return editMessage();
@@ -190,6 +191,8 @@ void App::update(const Input& input)
 		isExitArmed = false;
 	if (state != State::Loading && state != State::Failed && state != State::Ready)
 		return updateWrite(input);
+	if (screen == Screen::Computers)
+		return updateComputers(input);
 
 	if (isRepoTab() && updateTabs(input))
 		return;
@@ -210,6 +213,8 @@ void App::update(const Input& input)
 
 	switch (screen)
 	{
+	case Screen::Computers:
+		break;
 	case Screen::Repos:
 		return updateList(repoView, input);
 	case Screen::Files:
@@ -236,9 +241,8 @@ void App::update(const Input& input)
 
 void App::pressStart()
 {
-	const bool hasDraft = std::any_of(drafts.begin(), drafts.end(), [](const auto& draft) { return !draft.second.empty(); });
 	const bool isWriting = state == State::Writing || state == State::Checking;
-	isExiting = isExitArmed || !(hasDraft || isWriting || !unresolvedCommits.empty());
+	isExiting = isExitArmed || !(isWriting || kept.hasUnsent());
 	isExitArmed = true;
 }
 
@@ -262,9 +266,6 @@ void App::load()
 	state = State::Loading;
 	etag.clear();
 
-	// Only here, so that a repo from one server is never asked to another one
-	if (screen == Screen::Repos && !readConfig())
-		return;
 	send(getTarget(), "");
 }
 
@@ -468,6 +469,7 @@ bool App::parseResponse()
 	const std::string_view body = request.getBody();
 	switch (screen)
 	{
+	case Screen::Computers:
 	case Screen::Repos:
 	{
 		RepoList newList;
@@ -475,6 +477,15 @@ bool App::parseResponse()
 			return false;
 		repoList = std::move(newList);
 		repoView.setCount(static_cast<int>(repoList.repos.size()));
+		hasRepos = true;
+		if (screen == Screen::Computers)
+		{
+			screen = Screen::Repos;
+			// It can have been moved while it connected
+			for (size_t i = 0; i < config.computers.size(); i++)
+				if (isSameServer(config.computers[i], computer))
+					computersView.move(static_cast<int>(i) - computersView.selected);
+		}
 		break;
 	}
 	case Screen::Files:
@@ -556,31 +567,6 @@ void App::fail(std::string message)
 		gate.lock();
 }
 
-bool App::readConfig()
-{
-	FILE* file = fopen(CONFIG_PATH, "rb");
-	if (!file)
-	{
-		fail("The file /3ds/gitaway/config.txt was not found on the SD card. The README explains how to create it.");
-		return false;
-	}
-	char text[MAX_CONFIG_BYTES];
-	const size_t size = fread(text, 1, sizeof(text), file);
-	fclose(file);
-
-	Config newConfig;
-	const std::optional<std::string> problem = size == sizeof(text) ? "It is too big."
-		: parseConfig({text, size}, newConfig);
-	if (problem)
-	{
-		fail("There is a mistake in /3ds/gitaway/config.txt. " + *problem);
-		return false;
-	}
-	config = std::move(newConfig);
-	computer = config.computers.front();
-	return true;
-}
-
 void App::send(const std::string& target, const std::string& etag, const std::string& body)
 {
 	request.start(computer, config.tailscaleKey, target, etag, body);
@@ -611,10 +597,15 @@ std::string App::getTarget() const
 
 void App::goBack()
 {
+	// The connection and what was loaded stay, so that coming back is immediate
 	if (screen == Screen::Repos)
 	{
 		if (state == State::Loading)
-			fail("Cancelled.");
+			return fail("Cancelled.");
+		// A load that failed or was cancelled is not a computer that can't be reached
+		if (state == State::Failed)
+			forgetComputer();
+		screen = Screen::Computers;
 		return;
 	}
 
@@ -642,10 +633,12 @@ void App::goBack()
 		screen = Screen::HistoryCommit;
 		scrollDiff(0.0f, 0.0f, PREVIEW_LINES);
 		break;
-	case Screen::Repos:
 	case Screen::Files:
 	case Screen::History:
 		screen = Screen::Repos;
+		break;
+	case Screen::Computers:
+	case Screen::Repos:
 		break;
 	}
 }
@@ -665,7 +658,7 @@ void App::updateList(ListView& list, const Input& input)
 	// In a repo, L and R change the tab
 	u32 pageUp = isPadFree ? KEY_LEFT : KEY_DLEFT;
 	u32 pageDown = isPadFree ? KEY_RIGHT : KEY_DRIGHT;
-	if (screen == Screen::Repos)
+	if (screen == Screen::Computers || screen == Screen::Repos)
 	{
 		pageUp |= KEY_L;
 		pageDown |= KEY_R;
@@ -731,17 +724,12 @@ const ChangedFile* App::getFile() const
 	return index < repoStatus.files.size() ? &repoStatus.files[index] : nullptr;
 }
 
-const Selection& App::findSelection() const
-{
-	static const Selection NEW;
-	const auto found = selections.find(getRepo().id);
-	return found == selections.end() ? NEW : found->second;
-}
-
 void App::openSelected()
 {
 	switch (screen)
 	{
+	case Screen::Computers:
+		return openComputer();
 	case Screen::Repos:
 		screen = Screen::Files;
 		fileView = {};
@@ -811,6 +799,8 @@ void App::openDiff()
 
 void App::drawTop() const
 {
+	if (screen == Screen::Computers)
+		return drawComputerDetails();
 	if (state == State::Loading)
 		return drawTopMessage("Loading...", color::ACCENT, getPhaseMessage(request.getPhase()));
 	if (state == State::Failed)
@@ -820,6 +810,8 @@ void App::drawTop() const
 
 	switch (screen)
 	{
+	case Screen::Computers:
+		break;
 	case Screen::Repos:
 		return drawRepoDetails();
 	case Screen::Files:
@@ -838,18 +830,20 @@ void App::drawTop() const
 
 void App::drawBottom() const
 {
+	if (screen == Screen::Computers)
+		return drawComputerList();
 	if (state == State::Loading || state == State::Failed)
 	{
 		if (isRepoTab())
 			drawTabs(screen == Screen::History ? Tab::History : Tab::Changes);
 		else
-			drawBar("gitaway");
+			drawBar(computer.name);
 		if (state == State::Loading)
 			return drawFooterText(isRepoTab() ? "B Cancel   L/R Tab   START Exit" : "B Cancel   START Exit");
 		if (isRepoTab())
 			return drawFooterText(canRetry ? "X Retry   L/R Tab   B Back   START Exit" : "L/R Tab   B Back");
 		if (screen == Screen::Repos)
-			return drawFooterText("X Retry   START Exit");
+			return drawFooterText("X Retry   B Back   START Exit");
 		return drawFooterText(canRetry ? "X Retry   B Back   START Exit" : "B Back   START Exit");
 	}
 	if (state != State::Ready || screen == Screen::Commit)
@@ -857,6 +851,8 @@ void App::drawBottom() const
 
 	switch (screen)
 	{
+	case Screen::Computers:
+		break;
 	case Screen::Repos:
 		return drawRepoList();
 	case Screen::Files:
@@ -908,12 +904,12 @@ void App::drawFileDetails() const
 
 void App::drawRepoList() const
 {
-	drawBar("Repos", std::to_string(repoList.repos.size()));
+	drawBar(computer.name, std::to_string(repoList.repos.size()) + (repoList.repos.size() == 1 ? " repo" : " repos"));
 	drawList(repoView, LIST_Y, [this](size_t index, float y) {
 		ui::drawTextCut(repoList.repos[index].name, MARGIN, y + 4.0f, ui::BODY, color::TEXT,
 			ui::BOTTOM_WIDTH - 3.0f * MARGIN, ui::Cut::Start);
 	});
-	drawFooterText("A Open   X Reload   L/R Page   START Exit");
+	drawFooterText("A Open   B Computers   X Reload   L/R Page");
 }
 
 void App::drawFileList() const
@@ -949,7 +945,7 @@ void App::drawFileList() const
 		drawFooterText("Can't update, trying again...   B Back", color::ERROR);
 	else if (!hasBoxes())
 		drawFooterText("A Open   B Back   X Reload   L/R Tab");
-	else if (unresolvedCommits.contains(getRepo().id))
+	else if (!kept.getUnresolved(getRef(getRepo().id)).empty())
 		drawFooterText("A Open  SELECT Check  Y Check commit  L/R Tab");
 	else
 		drawFooterText("A Open  SELECT Check  Y Commit  L/R Tab  B Back");
