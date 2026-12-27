@@ -188,7 +188,7 @@ In every screen, START exits. If you have a message that was not committed, or a
 
 (1) Only for a device that [can commit](#letting-a-device-commit).
 
-In Changes and in the files of a commit, the top screen shows a preview of the diff of the selected file, and A opens it in full screen. The preview arrives when you stop on a file, and in Changes it is loaded again when the file changes. In the files of a commit, the first row is **Message**, which shows the message instead.
+In Changes and in the files of a commit, the top screen shows a preview of the diff of the selected file, and A opens it in full screen. The preview arrives when you stop on a file, and in Changes it is loaded again when the file changes. The last ones are kept, up to 32 or 1 MiB, so going back to a file loads nothing. In the files of a commit, the first row is **Message**, which shows the message instead.
 
 You can also touch a row to select it, and touch it again to open it. In Changes, touch the box of a file to check or uncheck it, or the first row to check or uncheck all of them.
 

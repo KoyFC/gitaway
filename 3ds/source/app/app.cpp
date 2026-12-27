@@ -165,6 +165,7 @@ void App::update(const Input& input)
 	}
 	// A new list can have moved the selection
 	preview.select(getPreviewKey(), getTimeMs());
+	restoreDiff();
 	if (state == State::Ready && task == Task::None)
 	{
 		if (screen == Screen::History && moreError.empty() && history.needsMore())
@@ -350,11 +351,13 @@ void App::finishPreview()
 	FileDiff newDiff;
 	const bool isOk = hasAnswer && status == 200 && parseFileDiff(request.getBody(), newDiff);
 	const PreviewKey key = getPreviewKey();
+	const PreviewKey asked = preview.getInFlight();
 	if (preview.finish(isOk))
 	{
 		// The same file keeps its place
 		if (!preview.isLoaded(key.target))
 		{
+			stashDiff();
 			topLine = 0.0f;
 			leftColumn = 0.0f;
 		}
@@ -378,7 +381,60 @@ void App::finishPreview()
 		if (hasAnswer && status == 404 && screen == Screen::Files)
 			nextRefreshTime = 0;
 	}
+	else if (isOk && !asked.target.empty())
+	{
+		// Of a file that is not selected any more, but it has already been paid for
+		if (preview.isLoaded(asked.target))
+			stashDiff();
+		LoadedDiff loaded;
+		loaded.key = asked;
+		loaded.answeredVersion = newDiff.version;
+		loaded.etag = request.getEtag();
+		loaded.patch.set(std::move(newDiff.patch).value_or(""));
+		newDiff.patch.reset();
+		loaded.diff = std::move(newDiff);
+		// The same file keeps its place
+		if (const std::optional<LoadedDiff> old = diffCache.take(asked.target))
+		{
+			loaded.topLine = old->topLine;
+			loaded.leftColumn = old->leftColumn;
+		}
+		diffCache.put(std::move(loaded));
+	}
 	request.cancel();
+}
+
+void App::stashDiff()
+{
+	if (preview.getLoaded().target.empty())
+		return;
+	diffCache.put({preview.getLoaded(), preview.getAnsweredVersion(), std::move(previewEtag), std::move(diff),
+		std::move(patch), topLine, leftColumn});
+	preview.reset();
+	previewEtag.clear();
+	diff = {};
+	patch.clear();
+	topLine = 0.0f;
+	leftColumn = 0.0f;
+}
+
+// It can be of an older version of the file, which is then asked for again
+void App::restoreDiff()
+{
+	const std::string target = getPreviewKey().target;
+	if (!hasPreview() || target.empty() || preview.isLoaded(target))
+		return;
+	std::optional<LoadedDiff> kept = diffCache.take(target);
+	if (!kept)
+		return;
+	stashDiff();
+	diff = std::move(kept->diff);
+	patch = std::move(kept->patch);
+	previewEtag = std::move(kept->etag);
+	topLine = kept->topLine;
+	leftColumn = kept->leftColumn;
+	preview.store(kept->key, kept->answeredVersion);
+	scrollDiff(0.0f, 0.0f, PREVIEW_LINES);
 }
 
 void App::scheduleRefresh(bool failed, uint64_t durationMs)
@@ -606,6 +662,7 @@ void App::updateList(ListView& list, const Input& input)
 		list.move(-list.rows);
 	if (input.repeated & pageDown)
 		list.move(list.rows);
+	restoreDiff();
 	// Only over the diff of the selected file
 	const std::string target = getPreviewKey().target;
 	if (!isPadFree && preview.isLoaded(target) && !preview.hasFailed(target))
@@ -628,6 +685,7 @@ void App::updateList(ListView& list, const Input& input)
 			// The first touch selects a row, and the second one opens it
 			isOpened = hit.index == list.selected;
 			list.move(hit.index - list.selected);
+			restoreDiff();
 			break;
 		case ListPart::Nothing:
 			break;
@@ -682,7 +740,7 @@ void App::openSelected()
 		hasStatus = false;
 		history = {};
 		hasHistory = false;
-		preview.reset();
+		stashDiff();
 		break;
 	case Screen::Files:
 		return openDiff();
@@ -713,8 +771,7 @@ void App::openDiff()
 	refreshFailures = 0;
 	if (!isLoaded)
 	{
-		topLine = 0.0f;
-		leftColumn = 0.0f;
+		stashDiff();
 		if (!isLoading)
 			return load();
 		// The preview on its way fills the screen

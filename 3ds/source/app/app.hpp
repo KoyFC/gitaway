@@ -3,6 +3,7 @@
 #include "api.hpp"
 #include "commit_list.hpp"
 #include "config.hpp"
+#include "diff_cache.hpp"
 #include "list_view.hpp"
 #include "message_layout.hpp"
 #include "patch.hpp"
@@ -138,6 +139,10 @@ private:
 	PreviewKey getPreviewKey() const;
 	void startPreview();
 	void finishPreview();
+	// Keeps the diff that is loaded for later, and leaves none
+	void stashDiff();
+	// Brings back the one of the selected file, if it is kept
+	void restoreDiff();
 	void openDiff();
 
 	// In app_diff.cpp
@@ -237,6 +242,7 @@ private:
 	// Not the one of the list
 	std::string previewEtag;
 	std::string previewError;
+	DiffCache diffCache;
 	// With decimals, so that the circle pad can move slowly
 	float topLine = 0.0f;
 	float leftColumn = 0.0f;

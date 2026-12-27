@@ -52,6 +52,9 @@ public:
 	// The diff that is kept, with the version in the list when it was asked for
 	// and the one that the server answered
 	void store(const PreviewKey& key, const std::string& answeredVersion);
+	const PreviewKey& getInFlight() const { return inFlight; }
+	const PreviewKey& getLoaded() const { return loaded; }
+	const std::string& getAnsweredVersion() const { return loadedAnswer; }
 
 	// The request in flight was dropped
 	void cancel() { inFlight = {}; }

@@ -5,6 +5,7 @@ void testApi();
 void testCommitList();
 void testConfig();
 void testConventionalCommit();
+void testDiffCache();
 void testDnsQuery();
 void testHttpRequest();
 void testPatch();
@@ -21,6 +22,7 @@ int main()
 	testCommitList();
 	testConfig();
 	testConventionalCommit();
+	testDiffCache();
 	testDnsQuery();
 	testHttpRequest();
 	testPatch();

@@ -57,6 +57,8 @@ public:
 	PatchLineType getType(int index) const { return lines[static_cast<size_t>(index)].type; }
 	// The width of the longest line
 	int getColumnCount() const { return columnCount; }
+	// The memory that it takes
+	size_t getBytes() const { return text.capacity() + lines.capacity() * sizeof(Line); }
 
 private:
 	struct Line

@@ -168,6 +168,9 @@ void App::commitDone(const std::string& hash)
 {
 	unresolvedCommits.erase(pending.repoId);
 	drafts.erase(pending.repoId);
+	// They are of changes that can be committed now, and would show again for a moment
+	diffCache.clear();
+	preview.reset();
 	showNotice({"Commit created", "Commit " + hash + " in " + pending.repoName + ".", "", color::STAGED, true});
 }
 
