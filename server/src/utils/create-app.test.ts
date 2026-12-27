@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { get as httpGet, type IncomingMessage } from "node:http";
 import { after, test } from "node:test";
 import { hashDeviceKey } from "#contexts/devices/application/device-key.js";
-import { startTestServer } from "#utils/test-server.js";
+import { sendRaw, startTestServer } from "#utils/test-server.js";
 
 const { baseUrl, key, get, close } = await startTestServer([]);
 after(() => close());
@@ -56,11 +56,18 @@ test("too many wrong keys get a 429, but a valid key still works", async (t) => 
   assert.equal((await fetch(`${baseUrl}/api/repos`, { headers: valid })).status, 200);
 });
 
-test("requests with a body are rejected without reading it", async () => {
+test("a body without a key is not read", { timeout: 5_000 }, async (t) => {
+  // Its own server, so that the failures of the tests above don't add up to a 429
+  const { baseUrl, close } = await startTestServer([]);
+  t.after(() => close());
   const res = await fetch(`${baseUrl}/api/health`, { method: "POST", body: "x" });
-
-  assert.equal(res.status, 413);
+  assert.equal(res.status, 401);
   assert.equal(res.headers.get("connection"), "close");
+
+  // It announces much more than it sends, so waiting for the rest would never end
+  const answer = await sendRaw(baseUrl, "POST /api/repos HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\nx");
+  assert.match(answer, /^HTTP\/1\.1 401 /);
+  assert.match(answer, /^Connection: close\r$/m);
 });
 
 test("the headers don't tell which framework it is, and too big ones are rejected", async () => {

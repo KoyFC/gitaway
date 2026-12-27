@@ -8,6 +8,16 @@ export type GitOptions = {
   okCodes?: number[];
   // Git settings for this call, on top of the fixed ones
   config?: [key: string, value: string][];
+  // The command changes the repo, so it is ended in a way that lets it remove its lock
+  write?: boolean;
+  // Sent to the standard input
+  input?: string;
+  // Used instead of the index of the repo
+  indexFile?: string;
+  // Ends the command, as when it takes too long
+  signal?: AbortSignal;
+  // Finds the hooks of the repo instead of turning them off. Only to list them.
+  keepHooksPath?: boolean;
 }
 
 export type GitOutput = {
@@ -18,6 +28,10 @@ export type GitOutput = {
 }
 
 const TIMEOUT_MS = 10_000;
+// Writes can run slow things, like signing
+const WRITE_TIMEOUT_MS = 30_000;
+// A write that has to end is told again after this long, and then after twice as long each time
+const KILL_RETRY_MS = 1_000;
 const MAX_STDERR_CHARS = 2000;
 
 // The user's git settings still apply, so these override the ones that
@@ -34,31 +48,104 @@ const FIXED_CONFIG: [string, string][] = [
   ["diff.suppressBlankEmpty", "false"],
 ];
 
-// The only place that runs git. There is no shell, and callers never pass
-// client input as an option: only as a path, after "--".
-export class GitRunner {
-  constructor(private timeoutMs = TIMEOUT_MS) {}
+// Added to the ones above for the commands that write
+const WRITE_CONFIG: [string, string][] = [
+  // Never commit with a name or email that git made up
+  ["user.useConfigOnly", "true"],
+  ["i18n.commitEncoding", "UTF-8"],
+];
 
-  run(cwd: string, args: string[], { maxBytes, okCodes = [], config = [] }: GitOptions): Promise<GitOutput> {
+// The only place that runs git. There is no shell, and callers never pass
+// client input as an option: only as a path, after "--", or in the standard input.
+export class GitRunner {
+  constructor(private timeoutMs = TIMEOUT_MS, private writeTimeoutMs = WRITE_TIMEOUT_MS) {}
+
+  // Settles only when git has ended, so the caller knows that it is not writing any more
+  run(cwd: string, args: string[], options: GitOptions): Promise<GitOutput> {
+    const { maxBytes, okCodes = [], write = false, input, signal } = options;
+
     return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(abortError(args));
+        return;
+      }
+
       const child = spawn("git", args, {
         cwd,
-        env: buildEnv([...FIXED_CONFIG, ...config]),
-        stdio: ["ignore", "pipe", "pipe"],
+        env: buildEnv(options),
+        stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+        // Its own process group, to end it with the programs that it starts. Also, Ctrl+C
+        // on the server doesn't reach it, and gpg and ssh have no terminal to ask in.
+        detached: write,
       });
 
       const chunks: Buffer[] = [];
       let size = 0;
       let truncated = false;
       let timedOut = false;
+      let aborted = false;
       let stderr = "";
+      let inputError: Error | null = null;
+      let retry: NodeJS.Timeout | undefined;
+
+      function kill(): void {
+        if (!write) {
+          child.kill("SIGKILL");
+          return;
+        }
+        if (retry === undefined) {
+          endGroupUntilClose(KILL_RETRY_MS);
+        }
+      }
+
+      // A program that was just being started doesn't get the first signal. The wait grows
+      // so that a slow clean-up gets to finish, instead of being started again every time.
+      function endGroupUntilClose(waitMs: number): void {
+        endGroup();
+        retry = setTimeout(() => endGroupUntilClose(waitMs * 2), waitMs);
+      }
+
+      function endGroup(): void {
+        // Never SIGKILL: git has to remove its lock files. Without a pid it didn't start.
+        if (child.pid === undefined) {
+          return;
+        }
+        try {
+          process.kill(-child.pid, "SIGTERM");
+        } catch (error) {
+          // The group has already ended
+          if (!hasCode(error, "ESRCH")) {
+            throw error;
+          }
+        }
+      }
+
+      function onAbort(): void {
+        aborted = true;
+        kill();
+      }
 
       const timer = setTimeout(() => {
         timedOut = true;
-        child.kill("SIGKILL");
-      }, this.timeoutMs);
+        kill();
+      }, write ? this.writeTimeoutMs : this.timeoutMs);
+      signal?.addEventListener("abort", onAbort);
 
-      child.stdout.on("data", (chunk: Buffer) => {
+      function cleanUp(): void {
+        clearTimeout(timer);
+        clearTimeout(retry);
+        signal?.removeEventListener("abort", onAbort);
+      }
+
+      // git can end without reading all of it, and its exit code tells what happened
+      child.stdin?.on("error", (error) => {
+        if (!hasCode(error, "EPIPE")) {
+          inputError = error;
+        }
+      });
+      child.stdin?.end(input);
+
+      child.stdout?.on("data", (chunk: Buffer) => {
         if (truncated) {
           return;
         }
@@ -66,29 +153,37 @@ export class GitRunner {
         size += chunk.length;
         if (size > maxBytes) {
           truncated = true;
-          child.kill("SIGKILL");
+          kill();
         }
       });
 
-      child.stderr.setEncoding("utf8").on("data", (text: string) => {
+      child.stderr?.setEncoding("utf8").on("data", (text: string) => {
         stderr = (stderr + text).slice(0, MAX_STDERR_CHARS);
       });
 
       child.on("error", (error) => {
-        clearTimeout(timer);
+        cleanUp();
         reject(error);
       });
 
       child.on("close", (code) => {
-        clearTimeout(timer);
+        cleanUp();
 
-        if (!truncated && timedOut) {
-          reject(new GitTimeoutError());
+        const succeeded = code === 0 || okCodes.includes(code ?? -1);
+        // A write that ended well was done, even if it was about to be ended
+        const interrupted = (timedOut || aborted) && !(write && code === 0);
+        // A read with too much output was ended for that, but a write must say that it was cut
+        if (interrupted && (write || !truncated)) {
+          reject(timedOut ? new GitTimeoutError() : abortError(args));
           return;
         }
-        if (!truncated && code !== 0 && !okCodes.includes(code ?? -1)) {
+        if (!truncated && !succeeded) {
           // It has absolute paths, so it must only reach the console (see error.middleware.ts)
           reject(new Error(`git ${args[0]} failed with code ${code}: ${stderr.trim()}`));
+          return;
+        }
+        if (inputError) {
+          reject(inputError);
           return;
         }
         resolve({ stdout: Buffer.concat(chunks), code, truncated });
@@ -97,7 +192,15 @@ export class GitRunner {
   }
 }
 
-function buildEnv(config: [string, string][]): NodeJS.ProcessEnv {
+function abortError(args: string[]): Error {
+  return new Error(`git ${args[0]} was aborted`);
+}
+
+function hasCode(error: unknown, code: string): boolean {
+  return error instanceof Error && "code" in error && error.code === code;
+}
+
+function buildEnv({ config = [], write, indexFile, keepHooksPath }: GitOptions): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
 
   // Inherited variables like GIT_DIR would point git to another repo
@@ -115,10 +218,27 @@ function buildEnv(config: [string, string][]): NodeJS.ProcessEnv {
   env.GIT_TERMINAL_PROMPT = "0";
   // A file called "*.ts" is just that file, not a pattern
   env.GIT_LITERAL_PATHSPECS = "1";
+  if (indexFile !== undefined) {
+    env.GIT_INDEX_FILE = indexFile;
+  }
+  if (write) {
+    // ssh must not open a window to ask for a password, as when signing with an SSH key
+    env.SSH_ASKPASS_REQUIRE = "never";
+  }
+
+  let fixed = FIXED_CONFIG;
+  if (keepHooksPath) {
+    fixed = fixed.filter(([key]) => key !== "core.hooksPath");
+  }
+  if (write) {
+    // It would change how the content is stored
+    fixed = [...fixed.filter(([key]) => key !== "core.bigFileThreshold"), ...WRITE_CONFIG];
+  }
+  const entries = [...fixed, ...config];
 
   // Same as "git -c key=value", but it also works for keys with "=" in them
-  env.GIT_CONFIG_COUNT = String(config.length);
-  config.forEach(([key, value], index) => {
+  env.GIT_CONFIG_COUNT = String(entries.length);
+  entries.forEach(([key, value], index) => {
     env[`GIT_CONFIG_KEY_${index}`] = key;
     env[`GIT_CONFIG_VALUE_${index}`] = value;
   });

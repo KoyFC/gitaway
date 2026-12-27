@@ -2,7 +2,7 @@ import type { Express } from "express";
 import type { DeviceAuthenticator } from "#contexts/devices/application/device.authenticator.js";
 import type { RepoController } from "#contexts/repos/application/repo.controller.js";
 import { requireDevice } from "#middlewares/auth.middleware.js";
-import { rejectBody } from "#middlewares/body.middleware.js";
+import { limitBody } from "#middlewares/body.middleware.js";
 import { errorMiddleware } from "#middlewares/error.middleware.js";
 import { healthRoutes } from "#routes/health.routes.js";
 import { repoRoutes } from "#routes/repo.routes.js";
@@ -16,7 +16,7 @@ type Dependencies = {
 export function createApp(app: Express, { authenticator, repoController }: Dependencies) {
   // It would tell anyone which framework this is
   app.disable("x-powered-by");
-  app.use(rejectBody);
+  app.use(limitBody);
 
   app.use("/api/health", healthRoutes());
 

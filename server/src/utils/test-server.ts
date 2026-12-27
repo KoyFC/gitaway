@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, connect } from "node:net";
 import express from "express";
 import { DeviceAuthenticator } from "#contexts/devices/application/device.authenticator.js";
 import { generateDeviceKey, hashDeviceKey } from "#contexts/devices/application/device-key.js";
@@ -12,6 +12,19 @@ import { createApp } from "#utils/create-app.js";
 import { createServer } from "#utils/create-server.js";
 
 export type TestResponse = { status: number; body: any };
+
+// Sends exactly these bytes, which can be less than what the headers announce,
+// and returns everything received until the server closes the connection
+export function sendRaw(url: string, request: string): Promise<string> {
+  return new Promise((resolve) => {
+    let answer = "";
+    const socket = connect(Number(new URL(url).port), "127.0.0.1", () => socket.write(request));
+    socket.setEncoding("utf8").on("data", (text: string) => (answer += text));
+    // The server can reset it, as there are bytes that it never read
+    socket.on("error", () => {});
+    socket.on("close", () => resolve(answer));
+  });
+}
 
 // The whole API on a free port, with one device
 export async function startTestServer(roots: string[], gitRunner = new GitRunner(), { write = false } = {}) {
