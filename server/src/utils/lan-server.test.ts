@@ -10,6 +10,7 @@ import express from "express";
 import { DeviceAuthenticator } from "#contexts/devices/application/device.authenticator.js";
 import { generateDeviceKey, hashDeviceKey } from "#contexts/devices/application/device-key.js";
 import { derivePsk, derivePskIdentity } from "#contexts/devices/application/lan-secrets.js";
+import { updateDevices } from "#utils/config-watcher.js";
 import { createApp } from "#utils/create-app.js";
 import { createServer } from "#utils/create-server.js";
 import { LAN_LIMITS, type LanOptions, startLanServer } from "#utils/lan-server.js";
@@ -56,7 +57,7 @@ async function start(options: Partial<LanOptions> = {}, listener: RequestListene
   const main = createServer(listener).listen(0, "127.0.0.1");
   await once(main, "listening");
   const discovery = options.discovery ?? { host: "127.0.0.1", port: await getFreeUdpPort() };
-  startLanServer(main, {
+  const stop = startLanServer(main, {
     devices,
     dependencies,
     getNetworks: () => [NETWORK],
@@ -73,7 +74,7 @@ async function start(options: Partial<LanOptions> = {}, listener: RequestListene
     main.closeAllConnections();
   }
 
-  return { main, port, udpPort: discovery.port, messages, close };
+  return { main, port, udpPort: discovery.port, messages, stop, close };
 }
 
 async function until(condition: () => boolean): Promise<void> {
@@ -348,4 +349,109 @@ test("closing the main server closes the socket of the discovery", { timeout: 10
   const socket = createSocket("udp4").bind(lan.udpPort, "127.0.0.1");
   await once(socket, "listening");
   socket.close();
+});
+
+// The status of one request on a connection that stays open
+async function requestOn(socket: ReturnType<typeof openTls>, bearer: string): Promise<string> {
+  socket.write(`GET /api/repos HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${bearer}\r\n\r\n`);
+  let answer = "";
+  for (;;) {
+    answer += (await once(socket, "data")).join("");
+    const end = answer.indexOf("\r\n\r\n");
+    const length = Number(answer.match(/content-length: (\d+)/i)?.[1]);
+    if (end >= 0 && answer.length >= end + 4 + length) {
+      return answer.slice(9, 12);
+    }
+  }
+}
+
+test("the devices can change while it runs, and the open connections go on", { timeout: 10_000 }, async (t) => {
+  const [keptKey, removedKey, newKey] = [generateDeviceKey(), generateDeviceKey(), generateDeviceKey()];
+  const kept = { name: "kept", keyHash: hashDeviceKey(keptKey) };
+  const changing = [kept, { name: "removed", keyHash: hashDeviceKey(removedKey) }];
+  const lan = await start({
+    devices: changing,
+    dependencies: { ...api.dependencies, authenticator: new DeviceAuthenticator(changing) },
+  });
+  t.after(lan.close);
+  await until(() => lan.messages.length === 2);
+  const open = [openTls(lan.port, keptKey), openTls(lan.port, removedKey)] as const;
+  t.after(() => open.forEach((socket) => socket.destroy()));
+  await Promise.all(open.map((socket) => once(socket, "secureConnect")));
+  open.forEach((socket) => socket.setEncoding("utf8"));
+  assert.equal(await requestOn(open[0], keptKey), "200");
+  assert.equal(await requestOn(open[1], removedKey), "200");
+
+  // As read again from the file, so with other objects
+  updateDevices(changing, [{ ...kept }, { name: "new", keyHash: hashDeviceKey(newKey) }]);
+
+  assert.equal(await requestOn(open[0], keptKey), "200");
+  assert.equal(await requestOn(open[1], removedKey), "401");
+  assert.equal(await request(lan.port, newKey, newKey), "200");
+  assert.match(await request(lan.port, removedKey, removedKey), /^ERR_SSL/);
+  assert.equal((await ask(lan.udpPort, makeQuery(newKey)))?.length, 24);
+  assert.equal(await ask(lan.udpPort, makeQuery(removedKey)), undefined);
+});
+
+async function assertFreePorts(port: number, udpPort: number): Promise<void> {
+  const tcp = createTcpServer().listen(port, NETWORK.address);
+  await once(tcp, "listening");
+  tcp.close();
+  const udp = createSocket("udp4").bind(udpPort, "127.0.0.1");
+  await once(udp, "listening");
+  udp.close();
+}
+
+test("stopping it frees its ports and leaves the main server working", { timeout: 10_000 }, async (t) => {
+  const lan = await start();
+  t.after(lan.close);
+  await until(() => lan.messages.length === 2);
+  const listeners = lan.main.listenerCount("close");
+
+  lan.stop();
+  lan.stop();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+
+  assert.equal(lan.main.listenerCount("close"), listeners - 1);
+  await assertFreePorts(lan.port, lan.udpPort);
+  const { port } = lan.main.address() as AddressInfo;
+  assert.equal(await (await fetch(`http://127.0.0.1:${port}/`)).text(), "main");
+});
+
+// As when the config changes twice in a row
+test("stopping it before it listens leaves nothing open", { timeout: 10_000 }, async (t) => {
+  const lan = await start();
+  t.after(lan.close);
+
+  lan.stop();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+
+  assert.deepEqual(lan.messages, []);
+  await assertFreePorts(lan.port, lan.udpPort);
+});
+
+// As when lan changes in the config
+test("it can be started again on the same ports right after stopping", { timeout: 10_000 }, async (t) => {
+  const lan = await start();
+  t.after(lan.close);
+  await until(() => lan.messages.length === 2);
+  const old = openTls(lan.port, key);
+  await once(old, "secureConnect");
+
+  lan.stop();
+  const messages: string[] = [];
+  startLanServer(lan.main, {
+    lan: { interface: "test0", port: lan.port },
+    devices,
+    dependencies,
+    getNetworks: () => [NETWORK],
+    discovery: { host: "127.0.0.1", port: lan.udpPort },
+    checkIntervalMs: 20,
+    log: (message) => messages.push(message),
+  });
+
+  await once(old.resume(), "close");
+  await until(() => messages.filter((message) => !message.includes("can't listen")).length === 2);
+  assert.equal(await request(lan.port, key, key), "200");
+  assert.equal((await ask(lan.udpPort, makeQuery(key)))?.length, 24);
 });

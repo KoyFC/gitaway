@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import express from "express";
 import { DeviceAuthenticator } from "#contexts/devices/application/device.authenticator.js";
 import { HistoryController } from "#contexts/repos/application/history.controller.js";
@@ -13,7 +14,8 @@ import { GitRunner } from "#contexts/repos/infrastructure/git-runner.js";
 import { GitWriteClient } from "#contexts/repos/infrastructure/git-write.client.js";
 import { RepoLocationFilesystemRepository } from "#contexts/repos/infrastructure/repo-location.filesystem.repository.js";
 import { isLoopback } from "#utils/client-address.js";
-import { getConfigPath, loadServerConfig } from "#utils/config.js";
+import { type Config, getConfigPath, loadServerConfig, parseConfig, readConfigText } from "#utils/config.js";
+import { updateDevices, watchConfig } from "#utils/config-watcher.js";
 import { createApp } from "#utils/create-app.js";
 import { createServer } from "#utils/create-server.js";
 import { startLanServer } from "#utils/lan-server.js";
@@ -24,9 +26,12 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error("GITAWAY_PORT must be an integer from 1 to 65535");
 }
 
-const config = loadServerConfig(getConfigPath());
+const configPath = getConfigPath();
+// Read only once, so that a change made while starting is still seen as one
+const configText = readConfigText(configPath);
+const config = loadServerConfig(configPath, configText);
 if (config.devices.length === 0) {
-  console.warn("No devices yet, so only /api/health will answer. Add one with: npm run device:add -- <name>");
+  console.warn("No devices yet, so only /api/health will answer. Add one with: npm run pair");
 }
 
 const app = express();
@@ -53,10 +58,33 @@ if (!isLoopback(host)) {
   console.warn(`Without HTTPS, anyone in the network of ${host} could read the key and your code`);
 }
 
+let { lan } = config;
+let stopLan: (() => void) | undefined;
+// As written in the file, not resolved as in config.roots
+let { roots } = parseConfig(configText!);
+
+function openLan(): void {
+  // With the array of the authenticator: a connection only works if both find the same device
+  stopLan = lan && startLanServer(server, { lan, devices: config.devices, dependencies });
+}
+
+function applyConfig(next: Config): void {
+  updateDevices(config.devices, next.devices);
+  if (!isDeepStrictEqual(next.lan, lan)) {
+    stopLan?.();
+    lan = next.lan;
+    openLan();
+  }
+  // The repos are only looked for when starting
+  if (!isDeepStrictEqual(next.roots, roots)) {
+    roots = next.roots;
+    console.warn("roots changed in the config. Restart the server to apply it");
+  }
+}
+
 // If listening fails, the error is thrown because nothing handles it
 const server = createServer(app).listen(port, host, () => {
   console.log(`API listening on http://${host}:${port}`);
-  if (config.lan) {
-    startLanServer(server, { lan: config.lan, devices: config.devices, dependencies });
-  }
+  openLan();
+  watchConfig(configPath, applyConfig, { text: configText });
 });

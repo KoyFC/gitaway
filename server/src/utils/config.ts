@@ -1,4 +1,6 @@
-import { chmodSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import type { Device } from "#contexts/devices/domain/device.entity.js";
@@ -51,27 +53,31 @@ export function parseConfig(text: string): Config {
 }
 
 // Returns null if the file doesn't exist
-export function readConfig(path: string): Config | null {
-  let text: string;
+export function readConfigText(path: string): string | null {
   try {
-    text = readFileSync(path, "utf8");
+    return readFileSync(path, "utf8");
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") {
       return null;
     }
     throw error;
   }
-  return parseConfig(text);
+}
+
+// Returns null if the file doesn't exist
+export function readConfig(path: string): Config | null {
+  const text = readConfigText(path);
+  return text === null ? null : parseConfig(text);
 }
 
 // What the server needs to start: at least one root, and all of them real folders
-export function loadServerConfig(path: string): Config {
-  const config = readConfig(path);
-  if (!config) {
-    throw new Error(`Config file not found: ${path}`);
+export function loadServerConfig(path: string, text = readConfigText(path)): Config {
+  if (text === null) {
+    throw new Error(`Config file not found: ${path}. Run npm run pair`);
   }
+  const config = parseConfig(text);
   if (config.roots.length === 0) {
-    throw new Error(`Add at least one folder to roots in ${path}`);
+    throw new Error(`Add at least one folder to roots in ${path}. Run npm run pair`);
   }
 
   const roots = config.roots.map((root) => {
@@ -86,9 +92,19 @@ export function loadServerConfig(path: string): Config {
 
 export function writeConfig(path: string, config: Config): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-  // The mode above only applies to new files
-  chmodSync(path, 0o600);
+  // Renaming over a link would replace it, so what it points to is written instead
+  const target = lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ? realpathSync(path) : path;
+  // Renamed at the end, so that a running server never reads half a file
+  const temporary = `${target}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temporary, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+    // The mode above only applies to new files, and the umask can change it
+    chmodSync(temporary, 0o600);
+    renameSync(temporary, target);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
 }
 
 function isLanConfig(value: unknown): value is LanConfig {

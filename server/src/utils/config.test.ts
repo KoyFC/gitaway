@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -79,4 +81,31 @@ test("writing a config keeps what is not known", () => {
   writeConfig(path, readConfig(path)!);
 
   assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), config);
+});
+
+test("writing through a symbolic link keeps the link and leaves no temporary file", () => {
+  const folder = join(dir, "linked");
+  mkdirSync(join(folder, "real"), { recursive: true });
+  const target = join(folder, "real", "config.json");
+  const link = join(folder, "config.json");
+  writeFileSync(target, "{}", { mode: 0o644 });
+  symlinkSync(target, link);
+  const config = { roots: [dir], devices: [] };
+
+  writeConfig(link, config);
+
+  assert.ok(lstatSync(link).isSymbolicLink());
+  assert.deepEqual(readConfig(target), config);
+  assert.equal(statSync(target).mode & 0o777, 0o600);
+  assert.deepEqual(readdirSync(folder), ["config.json", "real"]);
+  assert.deepEqual(readdirSync(join(folder, "real")), ["config.json"]);
+});
+
+test("a config that can't be written leaves no temporary file", () => {
+  const folder = join(dir, "failed");
+  // A folder can't be replaced with a file
+  mkdirSync(join(folder, "config.json"), { recursive: true });
+
+  assert.throws(() => writeConfig(join(folder, "config.json"), { roots: [], devices: [] }));
+  assert.deepEqual(readdirSync(folder), ["config.json"]);
 });

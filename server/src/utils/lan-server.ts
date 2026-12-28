@@ -43,8 +43,9 @@ type Endpoint = {
 };
 
 // Answers on the local network, with discovery and TLS, while the interface has a private address. It
-// closes with the main server, and nothing that happens to it affects that one.
-export function startLanServer(mainServer: Server, options: LanOptions): void {
+// closes with the main server, and nothing that happens to it affects that one. Returns how to stop it
+// before that.
+export function startLanServer(mainServer: Server, options: LanOptions): () => void {
   const { lan, devices, dependencies, limits = LAN_LIMITS, log = console.log } = options;
   const getNetworks = options.getNetworks ?? (() => getPrivateNetworks(lan.interface, networkInterfaces()));
   const port = lan.port ?? LAN_PORT;
@@ -167,8 +168,12 @@ export function startLanServer(mainServer: Server, options: LanOptions): void {
 
   check();
   const timer = setInterval(check, options.checkIntervalMs ?? CHECK_INTERVAL_MS).unref();
-  mainServer.on("close", () => {
+  function stop(): void {
     clearInterval(timer);
     closeAll();
-  });
+    mainServer.off("close", stop);
+  }
+  mainServer.on("close", stop);
+
+  return stop;
 }
