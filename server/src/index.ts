@@ -20,6 +20,7 @@ import { GitRunner } from "#contexts/repos/infrastructure/git-runner.js";
 import { GitWriteClient } from "#contexts/repos/infrastructure/git-write.client.js";
 import { RepoLocationFilesystemRepository } from "#contexts/repos/infrastructure/repo-location.filesystem.repository.js";
 import { pageRoutes } from "#routes/page.routes.js";
+import { getApiAddress, getPortInUseMessage } from "#utils/api-address.js";
 import { isLoopback } from "#utils/client-address.js";
 import { type Config, getConfigPath, getStatePath, loadServerConfig, readConfigText, readPort } from "#utils/config.js";
 import { updateDevices, watchConfig } from "#utils/config-watcher.js";
@@ -30,8 +31,7 @@ import { startLanServer } from "#utils/lan-server.js";
 import { getPcName } from "#utils/pair-setup.js";
 import { PAGE_PORT, startPageServer } from "#utils/page-server.js";
 
-const host = process.env.GITAWAY_HOST ?? "127.0.0.1";
-const port = readPort("GITAWAY_PORT", 8420);
+const { host, port } = getApiAddress();
 const pagePort = readPort("GITAWAY_PAGE_PORT", PAGE_PORT);
 if (port === pagePort) {
   throw new Error(`GITAWAY_PORT and GITAWAY_PAGE_PORT can't both be ${port}`);
@@ -141,6 +141,6 @@ server.on("error", (error: NodeJS.ErrnoException) => {
     throw error;
   }
   // Nothing else was started, so the process ends
-  console.error(`Port ${port} is in use. If gitaway runs as a service, stop it with: systemctl --user stop gitaway`);
+  console.error(getPortInUseMessage(port));
   process.exitCode = 1;
 });

@@ -6,7 +6,7 @@
   "type": "module",
   "main": "dist/index.js",
   "scripts": {
-    "dev": "npm run build:page && node --conditions=development --watch --import tsx src/index.ts",
+    "dev": "node --conditions=development --import tsx src/utils/check-port.ts && npm run build:page && node --conditions=development --watch --import tsx src/index.ts",
     "device:add": "node --conditions=development --import tsx src/utils/device-add.ts",
     "pair": "node --conditions=development --import tsx src/utils/pair.ts",
     "page": "node --conditions=development --import tsx src/utils/page-open.ts",
