@@ -4,6 +4,7 @@
   --muted: #59636e;
   --back: #ffffff;
   --line: #d1d9e0;
+  --warning: #9a6700;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -12,6 +13,7 @@
     --muted: #9198a1;
     --back: #0d1117;
     --line: #3d444d;
+    --warning: #d29922;
   }
 }
 
@@ -38,14 +40,64 @@ h1 {
   font-size: 1.4rem;
 }
 
-#pc {
+h2 {
+  margin: 0 0 8px;
+  font-size: 1.1rem;
+}
+
+p {
   margin: 0;
+}
+
+section {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+li + li {
+  margin-top: 12px;
+}
+
+/* The lists inside a row */
+li ul {
+  padding-left: 16px;
+}
+
+li li + li {
+  margin-top: 2px;
+}
+
+.name {
+  font-weight: 600;
+}
+
+.muted {
   color: var(--muted);
 }
 
-#notice {
-  margin: 16px 0;
+.warning {
+  color: var(--warning);
+}
+
+.box {
+  margin-top: 16px;
   padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: 6px;
+}
+
+pre {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: 13px/1.6 ui-monospace, monospace;
 }

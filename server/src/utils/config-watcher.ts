@@ -42,9 +42,9 @@ export function updateDevices(current: Device[], next: Device[]): void {
   current.splice(0, current.length, ...devices);
 }
 
-// Calls onChange when the file has a new config, and returns how to stop. The text is compared
+// Calls onChange when the file has a new config, with its text, and returns how to stop. The text is compared
 // in each interval, because fs.watch loses a file that is replaced with a rename.
-export function watchConfig(path: string, onChange: (config: Config) => void, options: WatchOptions = {}): () => void {
+export function watchConfig(path: string, onChange: (config: Config, text: string) => void, options: WatchOptions = {}): () => void {
   const { intervalMs = INTERVAL_MS, log = console.log } = options;
   // Null if there is no file, and an error message if it can't be read
   function read(): { text: string | null; problem?: string } {
@@ -76,7 +76,7 @@ export function watchConfig(path: string, onChange: (config: Config) => void, op
       log(`${(error as Error).message}. Keeping the previous config`);
       return;
     }
-    onChange(config);
+    onChange(config, text!);
   }, intervalMs).unref();
 
   return () => clearInterval(timer);

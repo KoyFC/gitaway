@@ -229,6 +229,21 @@ test("a port in use is said once, leaves the main server working, and is tried a
   assert.equal(await request(port, key, key), "200");
 });
 
+test("what can't be opened is given to onProblem, until it can", { timeout: 10_000 }, async (t) => {
+  const other = createTcpServer().listen(0, "127.0.0.1");
+  await once(other, "listening");
+  const { port } = other.address() as AddressInfo;
+  let problems: string[] = [];
+  const lan = await start({ lan: { interface: "test0", port }, onProblem: (given) => (problems = given) });
+  t.after(lan.close);
+
+  await until(() => problems.length === 1);
+  assert.deepEqual(problems, [`Local network: can't listen on TCP port ${port} (EADDRINUSE). Trying again`]);
+
+  other.close();
+  await until(() => problems.length === 0);
+});
+
 test("an unfinished handshake is closed, and each address can only hold a few", { timeout: 10_000 }, async (t) => {
   const limits = { ...LAN_LIMITS, handshakeTimeoutMs: 200, connectionsPerSource: 2 };
   const lan = await start({ limits });

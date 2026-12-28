@@ -11,6 +11,8 @@ import { RepoWriteController } from "#contexts/repos/application/repo-write.cont
 import { RepoWriteService } from "#contexts/repos/application/repo-write.service.js";
 import { WriteQueue } from "#contexts/repos/application/write.queue.js";
 import { PageAccess } from "#contexts/setup/application/page-access.js";
+import { SetupController } from "#contexts/setup/application/setup.controller.js";
+import { SetupService } from "#contexts/setup/application/setup.service.js";
 import { DeviceCommitFileRepository } from "#contexts/repos/infrastructure/device-commit.file.repository.js";
 import { GitHistoryClient } from "#contexts/repos/infrastructure/git-history.client.js";
 import { GitClient } from "#contexts/repos/infrastructure/git.client.js";
@@ -75,13 +77,20 @@ if (!isLoopback(host)) {
 
 let { lan, roots } = config;
 let stopLan: (() => void) | undefined;
+let lanProblems: string[] = [];
+// The text of the file whose config is applied, which the page shows
+let appliedText = configText;
 
 function openLan(): void {
   // With the array of the authenticator: a connection only works if both find the same device
-  stopLan = lan && startLanServer(server, { lan, devices: config.devices, dependencies });
+  lanProblems = [];
+  stopLan = lan && startLanServer(server, {
+    lan, devices: config.devices, dependencies, onProblem: (problems) => (lanProblems = problems),
+  });
 }
 
-function applyConfig(next: Config): void {
+function applyConfig(next: Config, text: string): void {
+  appliedText = text;
   updateDevices(config.devices, next.devices);
   if (!isDeepStrictEqual(next.lan, lan)) {
     stopLan?.();
@@ -98,6 +107,14 @@ function applyConfig(next: Config): void {
 // The local page, with its own app and its own port
 async function openPage(): Promise<void> {
   const access = new PageAccess();
+  const setupService = new SetupService({
+    configPath,
+    pcName: getPcName(hostname()),
+    getApplied: () => ({ config: { roots, devices: config.devices, ...(lan && { lan }) }, text: appliedText }),
+    getLanProblems: () => lanProblems,
+    locationRepository,
+    commitRepository,
+  });
   const page = await startPageServer({
     port: pagePort,
     runtimeDir: process.env.XDG_RUNTIME_DIR,
@@ -105,7 +122,7 @@ async function openPage(): Promise<void> {
     app: createPageApp(express(), {
       // From src/utils and from dist/utils
       folder: fileURLToPath(new URL("../dist/page/", import.meta.url)),
-      routes: pageRoutes(access, getPcName(hostname())),
+      routes: pageRoutes(access, new SetupController(setupService)),
     }),
   });
   if (page) {

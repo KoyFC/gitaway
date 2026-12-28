@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { homedir, hostname, networkInterfaces } from "node:os";
 import { resolve } from "node:path";
@@ -8,7 +7,7 @@ import { type Config, getConfigPath, type LanConfig, readConfig, writeConfig } f
 import { NAME_REGEX } from "#utils/device-name.js";
 import { LAN_PORT } from "#utils/lan-server.js";
 import { findLanInterfaces, getNetworkCidr, getPrivateNetworks, type Network } from "#utils/network.js";
-import { applyPairing, expandHome, type Firewall, getFirewallHint, getPcName, parsePin } from "#utils/pair-setup.js";
+import { applyPairing, expandHome, findFirewall, getFirewallHint, getPcName, parsePin } from "#utils/pair-setup.js";
 import { PAIR_PORT, type Pairing, type PairingEnd, startPairing } from "#utils/pairing-server.js";
 
 // Adds a device that shows a PIN, asking for what the server needs. Run it with: npm run pair
@@ -32,11 +31,6 @@ function getEndError({ reason, code }: PairingEnd): Error {
     return new Error(`Port ${PAIR_PORT} is in use. Is another "npm run pair" running?`);
   }
   return new Error(`${END_MESSAGES[reason]}${code ? ` (${code})` : ""}. Nothing was saved: run npm run pair again`);
-}
-
-function findFirewall(): Firewall | undefined {
-  const names: Firewall[] = ["ufw", "firewalld"];
-  return names.find((name) => spawnSync("systemctl", ["is-active", "--quiet", name]).status === 0);
 }
 
 async function main(): Promise<void> {

@@ -6,8 +6,9 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import express from "express";
+import express, { type Request, type Response } from "express";
 import { PageAccess } from "#contexts/setup/application/page-access.js";
+import type { SetupController } from "#contexts/setup/application/setup.controller.js";
 import { MAX_BODY_BYTES } from "#middlewares/body.middleware.js";
 import { pageRoutes } from "#routes/page.routes.js";
 import { createPageApp } from "#utils/create-page-app.js";
@@ -21,9 +22,12 @@ writeFileSync(join(folder, "style.css"), "p {}");
 writeFileSync(join(folder, "main.js"), "// code");
 
 const access = new PageAccess();
+// What the routes show has its own tests
+const answer = (_req: Request, res: Response) => void res.json({});
+const controller = { getState: answer, getRepos: answer, getCommits: answer } as unknown as SetupController;
 
 async function listen(pageFolder: string) {
-  const app = createPageApp(express(), { folder: pageFolder, routes: pageRoutes(access, "My PC") });
+  const app = createPageApp(express(), { folder: pageFolder, routes: pageRoutes(access, controller) });
   const server = createServer(app).listen(0, "127.0.0.1");
   await once(server, "listening");
   after(() => {
@@ -183,7 +187,7 @@ test("a code works once", async () => {
 test("without a session, every other request is refused, unknown ones too", async () => {
   const token = await openSession();
   const requests = [
-    ["GET", "/page/api/state"], ["GET", "/page/api/session"], ["GET", "/page/api"], ["GET", "/page/api/unknown"],
+    ["GET", "/page/api/state"], ["GET", "/page/api/repos"], ["GET", "/page/api/commits"], ["GET", "/page/api/session"], ["GET", "/page/api"], ["GET", "/page/api/unknown"],
     ["GET", "/PAGE/API/STATE"], ["GET", "/page/api/state/"], ["POST", "/page/api/state"], ["POST", "/page/api/unknown"],
   ] as const;
   const wrong: Record<string, string>[] = [
@@ -234,7 +238,7 @@ test("the page and the API don't share routes, keys or sessions", async (t) => {
   t.after(() => api.close());
   const token = await openSession();
 
-  for (const path of ["/", "/main.js", "/page/api/state", "/page/api/session"]) {
+  for (const path of ["/", "/main.js", "/page/api/state", "/page/api/repos", "/page/api/commits", "/page/api/session"]) {
     assert.equal((await fetch(`${api.baseUrl}${path}`)).status, 401, path);
     assert.equal((await api.get(path)).status, 404, path);
   }

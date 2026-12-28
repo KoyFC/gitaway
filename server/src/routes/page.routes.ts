@@ -1,10 +1,11 @@
 import { Router } from "express";
 import type { PageAccess } from "#contexts/setup/application/page-access.js";
+import type { SetupController } from "#contexts/setup/application/setup.controller.js";
 import { readBody } from "#middlewares/body.middleware.js";
 import { requireOwnOrigin, requireSession } from "#middlewares/page.middleware.js";
 import { HttpError } from "#utils/http-error.js";
 
-export function pageRoutes(access: PageAccess, pcName: string) {
+export function pageRoutes(access: PageAccess, setupController: SetupController) {
   const router = Router();
 
   router.use(requireOwnOrigin);
@@ -22,9 +23,10 @@ export function pageRoutes(access: PageAccess, pcName: string) {
   // Everything below needs a session, unknown routes included
   router.use(requireSession(access));
 
-  router.get("/state", (_req, res) => {
-    res.json({ pcName });
-  });
+  // Lambdas so the controller methods keep their `this`
+  router.get("/state", (req, res) => setupController.getState(req, res));
+  router.get("/repos", (req, res) => setupController.getRepos(req, res));
+  router.get("/commits", (req, res) => setupController.getCommits(req, res));
 
   return router;
 }

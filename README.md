@@ -34,7 +34,7 @@ Not built yet. The idea is that one computer that is always on, such as a mini P
 
 ## Planned: a service with a web page
 
-The idea is to install the server once and set it up without editing files, as [Sunshine](https://github.com/LizardByte/Sunshine) does. Linux first. So far there is only the access to [the local page](#the-web-page).
+The idea is to install the server once and set it up without editing files, as [Sunshine](https://github.com/LizardByte/Sunshine) does. Linux first. So far [the local page](#the-web-page) only shows things: changing them from it and installing the service are still to do.
 
 1. **Start by itself:** a systemd service of the user, not of root, so that it uses the same git settings and keys.
 2. **A local web page:**
@@ -192,7 +192,14 @@ A running server has a page that only this PC can open. From `server/`:
 npm run page
 ```
 
-It opens your browser with a link that works once and for a minute. In a terminal it prints the link too, for a browser that can't read the file that opens it, as some sandboxed ones. For now the page only signs in and shows the name of the PC.
+It opens your browser with a link that works once and for a minute. In a terminal it prints the link too, for a browser that can't read the file that opens it, as some sandboxed ones. For now the page only shows things, and changes nothing:
+
+- The devices, and in which repos each one can commit.
+- The folders, with the repos found in each one. They are searched when the page opens, when the folders change and when you come back to its tab.
+- The local network: its address, what can't be opened, the network cards and the [firewall](#firewall) commands.
+- The last 50 [commits of your devices](#history-of-commits).
+
+If `config.json` is not valid, the page says so and shows what the server is still using.
 
 The page is on `127.0.0.1:8423`, whatever `GITAWAY_HOST` says. `GITAWAY_PAGE_PORT` changes the port, for the server and for `npm run page`. It needs `XDG_RUNTIME_DIR`, which a normal session has. Without it, or with the port in use, the server says so and runs without the page.
 

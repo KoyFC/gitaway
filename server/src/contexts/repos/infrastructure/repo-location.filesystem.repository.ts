@@ -46,7 +46,7 @@ export class RepoLocationFilesystemRepository implements RepoLocationRepository 
         for (const path of await findRepoPaths(folder)) {
           // One root can be inside another
           if (!byPath.has(path)) {
-            byPath.set(path, toLocation(folder, path));
+            byPath.set(path, toLocation(root, folder, path));
           }
         }
       }
@@ -93,13 +93,15 @@ async function resolveFolder(path: string): Promise<string | null> {
   }
 }
 
-function toLocation(root: string, path: string): RepoLocation {
-  const relativePath = relative(root, path);
+// The folder is where the root really is, which the id is made of
+function toLocation(root: string, folder: string, path: string): RepoLocation {
+  const relativePath = relative(folder, path);
 
   return {
-    id: createHash("sha256").update(`${root}\0${relativePath}`).digest("hex").slice(0, 12),
-    name: relativePath || basename(root),
+    id: createHash("sha256").update(`${folder}\0${relativePath}`).digest("hex").slice(0, 12),
+    name: relativePath || basename(folder),
     path,
+    root,
   };
 }
 

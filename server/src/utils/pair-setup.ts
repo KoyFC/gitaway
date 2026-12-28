@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { canWriteSomewhere, type Device } from "#contexts/devices/domain/device.entity.js";
 import { PAIRING_NAME_MAX_BYTES, PIN_DIGITS } from "#contexts/devices/application/pairing.js";
@@ -44,6 +45,12 @@ export function getPcName(hostname: string): string {
 
 export function expandHome(path: string, home: string): string {
   return path === "~" || path.startsWith("~/") ? join(home, path.slice(1)) : path;
+}
+
+// The one that is running, if it is a known one
+export function findFirewall(): Firewall | undefined {
+  const names: Firewall[] = ["ufw", "firewalld"];
+  return names.find((name) => spawnSync("systemctl", ["is-active", "--quiet", name]).status === 0);
 }
 
 // The commands that open the ports, which the user has to run

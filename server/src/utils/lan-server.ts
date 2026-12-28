@@ -33,6 +33,8 @@ export type LanOptions = {
   limits?: typeof LAN_LIMITS;
   checkIntervalMs?: number;
   log?: (message: string) => void;
+  // Given what can't be opened now, each time that it changes
+  onProblem?: (problems: string[]) => void;
 };
 
 // Something open on the address of the interface. open returns how to close it.
@@ -126,6 +128,12 @@ export function startLanServer(mainServer: Server, options: LanOptions): () => v
     },
   };
   const endpoints = [tcp, udp];
+  let isStopped = false;
+  function reportProblems(): void {
+    if (!isStopped) {
+      options.onProblem?.(endpoints.flatMap(({ problem }) => problem ?? []));
+    }
+  }
 
   let current: string | undefined | null = null;
   function closeAll(): void {
@@ -152,6 +160,7 @@ export function startLanServer(mainServer: Server, options: LanOptions): () => v
         (message) => {
           endpoint.problem = undefined;
           log(message);
+          reportProblems();
         },
         (message) => {
           endpoint.close?.();
@@ -160,6 +169,7 @@ export function startLanServer(mainServer: Server, options: LanOptions): () => v
           if (endpoint.problem !== message) {
             endpoint.problem = message;
             log(message);
+            reportProblems();
           }
         },
       );
@@ -169,6 +179,7 @@ export function startLanServer(mainServer: Server, options: LanOptions): () => v
   check();
   const timer = setInterval(check, options.checkIntervalMs ?? CHECK_INTERVAL_MS).unref();
   function stop(): void {
+    isStopped = true;
     clearInterval(timer);
     closeAll();
     mainServer.off("close", stop);

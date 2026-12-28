@@ -18,4 +18,6 @@ export type RepoLocation = {
   id: string;
   name: string;
   path: string;
+  // The configured folder where it was found
+  root: string;
 }

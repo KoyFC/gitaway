@@ -10,10 +10,29 @@
 <body>
   <header>
     <h1>gitaway</h1>
-    <p id="pc"></p>
+    <p id="pc" class="muted"></p>
   </header>
   <main>
-    <p id="notice" role="status">Loading...</p>
+    <p id="notice" class="box" role="status">Loading...</p>
+    <p id="problem" class="box warning" role="alert" hidden></p>
+    <div id="content" hidden>
+      <section aria-labelledby="devices-title">
+        <h2 id="devices-title">Devices</h2>
+        <div id="devices"></div>
+      </section>
+      <section aria-labelledby="folders-title">
+        <h2 id="folders-title">Folders</h2>
+        <div id="folders"></div>
+      </section>
+      <section aria-labelledby="lan-title">
+        <h2 id="lan-title">Local network</h2>
+        <div id="lan"></div>
+      </section>
+      <section aria-labelledby="commits-title">
+        <h2 id="commits-title">Last commits</h2>
+        <div id="commits"></div>
+      </section>
+    </div>
   </main>
   <noscript><p>This page needs JavaScript.</p></noscript>
 </body>
