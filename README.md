@@ -34,7 +34,7 @@ Not built yet. The idea is that one computer that is always on, such as a mini P
 
 ## Planned: a service with a web page
 
-Not built yet. The idea is to install the server once and set it up without editing files, as [Sunshine](https://github.com/LizardByte/Sunshine) does. Linux first.
+The idea is to install the server once and set it up without editing files, as [Sunshine](https://github.com/LizardByte/Sunshine) does. Linux first. So far there is only the access to [the local page](#the-web-page).
 
 1. **Start by itself:** a systemd service of the user, not of root, so that it uses the same git settings and keys.
 2. **A local web page:**
@@ -67,6 +67,7 @@ npm run dev    # run with auto-restart
 npm test       # type-check and run the tests
 npm run check  # type-check only
 npm run pair   # add a console with the PIN that it shows
+npm run page   # open the local page of the running server
 npm run device:add -- <name>  # or create a key to copy by hand
 npm run build  # compile to dist/
 npm start      # run the compiled code
@@ -154,7 +155,7 @@ If the file is not valid, or it is deleted, the server says so and keeps the pre
 
 Repos are searched up to 4 levels below each root, including the ones inside other repos. Symbolic links and `node_modules` are skipped. A root that does not exist or is not a folder is skipped with a warning, and searched again once it is there.
 
-The server listens on `127.0.0.1:8420`, so only the PC itself can reach it, unless you turn on [the local network](#local-network), which opens another port. Tailscale brings the connections of the 3DS to `127.0.0.1:8420`. Leave it like that: with `GITAWAY_HOST` on any other address, the key and your code travel unencrypted. `GITAWAY_PORT` changes the port.
+The server listens on `127.0.0.1:8420`, so only the PC itself can reach it, unless you turn on [the local network](#local-network), which opens another port. Tailscale brings the connections of the 3DS to `127.0.0.1:8420`. Leave it like that: with `GITAWAY_HOST` on any other address, the key and your code travel unencrypted. `GITAWAY_PORT` changes the port. [The local page](#the-web-page) has another one, 8423, also only for this PC.
 
 ### Letting a device commit
 
@@ -182,6 +183,28 @@ An empty list is the same as no `write`. To take the permission back, remove the
 The server keeps the last 500 commits or so that your devices made: date, device, name of the repo, branch, full hash and title, the first line of the message up to 200 characters. It never has keys or their hashes.
 
 It is in `~/.local/state/gitaway/commits.jsonl` (under `XDG_STATE_HOME`, if you set it), one commit per line, and only you can read it. With `GITAWAY_CONFIG`, it is `commits.jsonl` beside that config. `GITAWAY_STATE` sets another path for the file. You can delete it at any time. A commit is made even if it can't be written there, and the server says why.
+
+## The web page
+
+A running server has a page that only this PC can open. From `server/`:
+
+```bash
+npm run page
+```
+
+It opens your browser with a link that works once and for a minute. In a terminal it prints the link too, for a browser that can't read the file that opens it, as some sandboxed ones. For now the page only signs in and shows the name of the PC.
+
+The page is on `127.0.0.1:8423`, whatever `GITAWAY_HOST` says. `GITAWAY_PAGE_PORT` changes the port, for the server and for `npm run page`. It needs `XDG_RUNTIME_DIR`, which a normal session has. Without it, or with the port in use, the server says so and runs without the page.
+
+| It protects from | How |
+| --- | --- |
+| Other websites that you visit | The page only answers to its own address, and refuses requests that come from another site |
+| Other users of this PC | The link is only given through a folder that only you can open, and nothing else is answered without a session |
+| A forwarded port | Nothing but the files of the page, without any data, is answered without a session |
+
+It does **not** protect from programs that run as your user, or from root: they can ask for a link, and they can already edit `config.json`.
+
+**Never forward port 8423** to another computer, with `tailscale serve`, SSH or anything else. A session lasts 12 hours, or until you close the tab or the server restarts.
 
 ## Using the 3DS client
 
@@ -405,6 +428,7 @@ A key that can write can't edit files, push, discard your changes on the disk or
 ### What is exposed
 
 - **To the Internet:** nothing.
+- **To other users and programs of this PC:** the API, which needs a key, and [the local page](#the-web-page), which needs a session.
 - **To your local network:** nothing, unless you turn on [the local network](#what-others-in-your-network-can-see-and-do), use `allow_http`, or are [pairing](#what-others-in-your-network-can-see-and-do).
 - **To the devices of your Tailscale network that the rules allow:** without a key, only `/api/health`, which just says that it works, and errors. After several wrong keys, the next ones are rejected for a while, and only the right key is accepted. The size and the duration of the requests are limited.
 - **To Tailscale:** the names, addresses and connection times of your devices. The content is encrypted between the 3DS and the PC, also when it goes through one of its relays.

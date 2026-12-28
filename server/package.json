@@ -6,12 +6,14 @@
   "type": "module",
   "main": "dist/index.js",
   "scripts": {
-    "dev": "node --conditions=development --watch --import tsx src/index.ts",
+    "dev": "npm run build:page && node --conditions=development --watch --import tsx src/index.ts",
     "device:add": "node --conditions=development --import tsx src/utils/device-add.ts",
     "pair": "node --conditions=development --import tsx src/utils/pair.ts",
-    "check": "tsc --noEmit",
+    "page": "node --conditions=development --import tsx src/utils/page-open.ts",
+    "check": "tsc --noEmit && tsc -p page --noEmit",
     "test": "npm run check && node --conditions=development --import tsx --test \"src/**/*.test.ts\"",
-    "build": "tsc",
+    "build": "tsc && npm run build:page",
+    "build:page": "tsc -p page && cp page/index.html page/style.css dist/page/",
     "start": "node dist/index.js"
   },
   "engines": {

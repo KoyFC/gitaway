@@ -1,3 +1,5 @@
+import { hostname } from "node:os";
+import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import express from "express";
 import { DeviceAuthenticator } from "#contexts/devices/application/device.authenticator.js";
@@ -8,23 +10,29 @@ import { RepoService } from "#contexts/repos/application/repo.service.js";
 import { RepoWriteController } from "#contexts/repos/application/repo-write.controller.js";
 import { RepoWriteService } from "#contexts/repos/application/repo-write.service.js";
 import { WriteQueue } from "#contexts/repos/application/write.queue.js";
+import { PageAccess } from "#contexts/setup/application/page-access.js";
 import { DeviceCommitFileRepository } from "#contexts/repos/infrastructure/device-commit.file.repository.js";
 import { GitHistoryClient } from "#contexts/repos/infrastructure/git-history.client.js";
 import { GitClient } from "#contexts/repos/infrastructure/git.client.js";
 import { GitRunner } from "#contexts/repos/infrastructure/git-runner.js";
 import { GitWriteClient } from "#contexts/repos/infrastructure/git-write.client.js";
 import { RepoLocationFilesystemRepository } from "#contexts/repos/infrastructure/repo-location.filesystem.repository.js";
+import { pageRoutes } from "#routes/page.routes.js";
 import { isLoopback } from "#utils/client-address.js";
-import { type Config, getConfigPath, getStatePath, loadServerConfig, readConfigText } from "#utils/config.js";
+import { type Config, getConfigPath, getStatePath, loadServerConfig, readConfigText, readPort } from "#utils/config.js";
 import { updateDevices, watchConfig } from "#utils/config-watcher.js";
 import { createApp } from "#utils/create-app.js";
+import { createPageApp } from "#utils/create-page-app.js";
 import { createServer } from "#utils/create-server.js";
 import { startLanServer } from "#utils/lan-server.js";
+import { getPcName } from "#utils/pair-setup.js";
+import { PAGE_PORT, startPageServer } from "#utils/page-server.js";
 
 const host = process.env.GITAWAY_HOST ?? "127.0.0.1";
-const port = Number(process.env.GITAWAY_PORT ?? 8420);
-if (!Number.isInteger(port) || port < 1 || port > 65535) {
-  throw new Error("GITAWAY_PORT must be an integer from 1 to 65535");
+const port = readPort("GITAWAY_PORT", 8420);
+const pagePort = readPort("GITAWAY_PAGE_PORT", PAGE_PORT);
+if (port === pagePort) {
+  throw new Error(`GITAWAY_PORT and GITAWAY_PAGE_PORT can't both be ${port}`);
 }
 
 const configPath = getConfigPath();
@@ -87,9 +95,35 @@ function applyConfig(next: Config): void {
   }
 }
 
-// If listening fails, the error is thrown because nothing handles it
+// The local page, with its own app and its own port
+async function openPage(): Promise<void> {
+  const access = new PageAccess();
+  const page = await startPageServer({
+    port: pagePort,
+    runtimeDir: process.env.XDG_RUNTIME_DIR,
+    access,
+    app: createPageApp(express(), {
+      // From src/utils and from dist/utils
+      folder: fileURLToPath(new URL("../dist/page/", import.meta.url)),
+      routes: pageRoutes(access, getPcName(hostname())),
+    }),
+  });
+  if (page) {
+    server.on("close", page.stop);
+  }
+}
+
 const server = createServer(app).listen(port, host, () => {
   console.log(`API listening on http://${host}:${port}`);
   openLan();
   watchConfig(configPath, applyConfig, { text: configText });
+  void openPage();
+});
+server.on("error", (error: NodeJS.ErrnoException) => {
+  if (error.code !== "EADDRINUSE") {
+    throw error;
+  }
+  // Nothing else was started, so the process ends
+  console.error(`Port ${port} is in use. If gitaway runs as a service, stop it with: systemctl --user stop gitaway`);
+  process.exitCode = 1;
 });

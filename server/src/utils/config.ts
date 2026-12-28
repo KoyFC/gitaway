@@ -25,6 +25,15 @@ export function getConfigPath(): string {
   return process.env.GITAWAY_CONFIG ?? join(homedir(), ".config", "gitaway", "config.json");
 }
 
+// The port of an environment variable, or the usual one without it
+export function readPort(name: string, fallback: number): number {
+  const port = Number(process.env[name] ?? fallback);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`${name} must be an integer from 1 to 65535`);
+  }
+  return port;
+}
+
 // Where the history of commits is kept. Beside a config of another place, so that trying
 // it doesn't write in the real history.
 export function getStatePath(): string {
