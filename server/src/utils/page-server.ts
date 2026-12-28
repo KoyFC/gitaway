@@ -44,9 +44,15 @@ export async function startPageServer(options: PageServerOptions): Promise<PageS
     socketServer.on("error", (error) => log(`Local page: ${error.message}`));
     log(`Local page ready on http://127.0.0.1:${port}. Open it with: npm run page`);
 
+    let isStopped = false;
     return {
       port,
       stop() {
+        // A second time, the path of the socket can be of another instance
+        if (isStopped) {
+          return;
+        }
+        isStopped = true;
         // The socket first: once the port is free, the path can be of another instance
         socketServer.close();
         rmSync(socketPath, { force: true });

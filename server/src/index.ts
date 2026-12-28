@@ -1,4 +1,5 @@
 import { hostname } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import express from "express";
@@ -30,7 +31,13 @@ import { createPageApp } from "#utils/create-page-app.js";
 import { createServer } from "#utils/create-server.js";
 import { startLanServer } from "#utils/lan-server.js";
 import { getPcName } from "#utils/pair-setup.js";
-import { PAGE_PORT, startPageServer } from "#utils/page-server.js";
+import { PAGE_PORT, type PageServer, startPageServer } from "#utils/page-server.js";
+
+// Signals that come together are one request: in a terminal, Ctrl+C reaches the server and
+// "npm run dev" sends it again
+const SAME_SIGNAL_MS = 500;
+// For the answers of the commits to leave
+const ANSWER_MS = 1_000;
 
 const { host, port } = getApiAddress();
 const pagePort = readPort("GITAWAY_PAGE_PORT", PAGE_PORT);
@@ -77,17 +84,20 @@ if (!isLoopback(host)) {
 }
 
 let { lan, roots } = config;
-let stopLan: (() => void) | undefined;
+let stopLan: ReturnType<typeof startLanServer> | undefined;
 let lanProblems: string[] = [];
 // The text of the file whose config is applied, which the page shows
 let appliedText = configText;
+let isStopping = false;
+let pairingService: PairingService | undefined;
+let pageStarted: Promise<PageServer | null> | undefined;
 
 function openLan(): void {
   // With the array of the authenticator: a connection only works if both find the same device
   lanProblems = [];
-  stopLan = lan && startLanServer(server, {
+  stopLan = !isStopping && lan ? startLanServer(server, {
     lan, devices: config.devices, dependencies, onProblem: (problems) => (lanProblems = problems),
-  });
+  }) : undefined;
 }
 
 function applyConfig(next: Config, text: string): void {
@@ -106,7 +116,7 @@ function applyConfig(next: Config, text: string): void {
 }
 
 // The local page, with its own app and its own port
-async function openPage(checkConfig: () => void): Promise<void> {
+async function openPage(checkConfig: () => void): Promise<PageServer | null> {
   const access = new PageAccess();
   const setupService = new SetupService({
     configPath,
@@ -117,8 +127,9 @@ async function openPage(checkConfig: () => void): Promise<void> {
     locationRepository,
     commitRepository,
   });
-  const pairingService = new PairingService({ setup: setupService, pcName: getPcName(hostname()) });
-  server.on("close", () => pairingService.close());
+  const pairing = new PairingService({ setup: setupService, pcName: getPcName(hostname()) });
+  pairingService = pairing;
+  server.on("close", () => pairing.close());
   const page = await startPageServer({
     port: pagePort,
     runtimeDir: process.env.XDG_RUNTIME_DIR,
@@ -126,19 +137,24 @@ async function openPage(checkConfig: () => void): Promise<void> {
     app: createPageApp(express(), {
       // From src/utils and from dist/utils
       folder: fileURLToPath(new URL("../dist/page/", import.meta.url)),
-      routes: pageRoutes(access, new SetupController(setupService, pairingService)),
+      routes: pageRoutes(access, new SetupController(setupService, pairing)),
     }),
   });
   if (page) {
     server.on("close", page.stop);
   }
+  return page;
 }
 
 const server = createServer(app).listen(port, host, () => {
   console.log(`API listening on http://${host}:${port}`);
+  // A signal can come before this
+  if (isStopping) {
+    return;
+  }
   openLan();
   const watcher = watchConfig(configPath, applyConfig, { text: configText });
-  void openPage(watcher.check);
+  pageStarted = openPage(watcher.check);
 });
 server.on("error", (error: NodeJS.ErrnoException) => {
   if (error.code !== "EADDRINUSE") {
@@ -148,3 +164,37 @@ server.on("error", (error: NodeJS.ErrnoException) => {
   console.error(getPortInUseMessage(port));
   process.exitCode = 1;
 });
+
+// Nothing new is accepted and the commits are ended, so that no repo is left half changed
+async function stop(): Promise<void> {
+  isStopping = true;
+  server.close();
+  // The answers of the commits can still be on their way
+  stopLan?.({ keepConnections: true });
+  stopLan = undefined;
+  pairingService?.close();
+  const commitsEnded = repoWriteService.close();
+  (await pageStarted)?.stop();
+  // Without a limit: systemd has its own, and a shorter one could cut a write
+  await commitsEnded;
+  await Promise.race([repoWriteController.answered(), delay(ANSWER_MS)]);
+}
+
+let stopAskedAt: number | undefined;
+function onStopSignal(): void {
+  if (stopAskedAt !== undefined) {
+    // Asked again, so whoever asks doesn't want to wait
+    if (performance.now() - stopAskedAt > SAME_SIGNAL_MS) {
+      process.exit(1);
+    }
+    return;
+  }
+  stopAskedAt = performance.now();
+  console.log("Stopping, after the commits that are being made");
+  void stop().then(() => process.exit(0), (error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}
+process.on("SIGTERM", onStopSignal);
+process.on("SIGINT", onStopSignal);

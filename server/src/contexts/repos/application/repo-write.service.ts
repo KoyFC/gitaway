@@ -20,6 +20,8 @@ const NO_OID_REGEX = /^0+$/;
 const MAX_CANCELLED = 1000;
 // In code points, for the history
 const MAX_TITLE_LENGTH = 200;
+// The reason of the aborts of close, to tell them from the ones that a device asks for
+const STOPPING = Symbol("stopping");
 // The ones that run when committing, or when moving the branch. write-tree runs
 // post-index-change if it is set in the config, whatever core.hooksPath says.
 const COMMIT_HOOKS = [
@@ -52,6 +54,7 @@ export class RepoWriteService {
   // Both by "<repo>:<operation>"
   private cancelled = new Set<string>();
   private running = new Map<string, AbortController>();
+  private isClosing = false;
 
   constructor(
     private repoService: RepoService,
@@ -62,9 +65,22 @@ export class RepoWriteService {
     private onCommit?: (commit: DeviceCommit) => void,
   ) {}
 
+  // For when the server stops. No more commits are made, the ones that have not written
+  // anything in their repo are given up, and it ends when the rest have ended.
+  close(): Promise<void> {
+    this.isClosing = true;
+    for (const abort of this.running.values()) {
+      abort.abort(STOPPING);
+    }
+    return this.queue.allIdle();
+  }
+
   // Tells whether it can be committed, before writing the message
   previewCommit(id: string, snapshot: string, device: Device): Promise<{ branch: string }> {
     return this.queue.run(id, async () => {
+      if (this.isClosing) {
+        throw stoppingError();
+      }
       const { path } = await this.repoService.findLocation(id);
       checkPermission(device, path);
       const { branch } = await this.checkRepo(path, snapshot);
@@ -88,6 +104,11 @@ export class RepoWriteService {
       const key = `${id}:${request.operation}`;
       if (this.cancelled.has(key)) {
         throw cancelledError();
+      }
+      // Only after looking for it, as a commit that was made must not be said to be refused.
+      // Nothing is awaited from here until close can abort it.
+      if (this.isClosing) {
+        throw stoppingError();
       }
       // Before anything is awaited, so that a cancel can't be missed
       const abort = new AbortController();
@@ -183,7 +204,7 @@ export class RepoWriteService {
       commit = await this.writeClient.createCommit(path, { tree, parent: head, message: cleaned, sign, signal });
     } catch (error) {
       if (signal.aborted) {
-        throw cancelledError();
+        throw abortedError(signal);
       }
       console.error(error instanceof Error ? error.message : error);
       if (sign) {
@@ -192,7 +213,7 @@ export class RepoWriteService {
       throw gitFailedError();
     }
     if (signal.aborted) {
-      throw cancelledError();
+      throw abortedError(signal);
     }
 
     // Signing can take long, and git on the PC doesn't wait for the queue
@@ -211,7 +232,7 @@ export class RepoWriteService {
     }
     const lines = await this.prepareIndex(path, name, chosen, [...removed, ...added], indexFile, tree.length);
     if (signal.aborted) {
-      throw cancelledError();
+      throw abortedError(signal);
     }
     // Before the branch moves. Otherwise the PC would show the commit as undone.
     await this.writeIndex(path, lines);
@@ -432,6 +453,15 @@ function snapshotError(): RepoWriteError {
 
 function cancelledError(): RepoWriteError {
   return new RepoWriteError("cancelled", "This commit was cancelled");
+}
+
+// The console takes a 503 as "not committed", so only for what is surely not
+function stoppingError(): HttpError {
+  return new HttpError(503, "gitaway is stopping on the PC. Try again in a moment", "stopping");
+}
+
+function abortedError(signal: AbortSignal): Error {
+  return signal.reason === STOPPING ? stoppingError() : cancelledError();
 }
 
 // The detail stays in the console. A timeout is told apart.

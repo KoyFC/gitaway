@@ -20,4 +20,11 @@ export class WriteQueue {
   idle(id: string): Promise<void> {
     return this.tails.get(id) ?? Promise.resolve();
   }
+
+  // Ends when there are no tasks in any repo, also the ones queued while waiting
+  async allIdle(): Promise<void> {
+    while (this.tails.size > 0) {
+      await Promise.all(this.tails.values());
+    }
+  }
 }

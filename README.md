@@ -560,6 +560,7 @@ The app remembers an unanswered commit only while it is open. If you close it fi
 - **The message** is kept as you write it, except for spaces and empty lines that git removes. Lines that start with `#` are kept.
 - **Author and signature** come from your git settings. With `commit.gpgSign`, the commit is signed on the PC.
 - The server never pushes. It prints each commit with the device that made it, and the reflog of the branch has a `commit (gitaway ...)` entry.
+- **If the server is stopped** while it commits, a commit that has not changed the repo yet is given up and the app says that it was not made. One that is already changing it ends first. Ctrl+C a second time, or a second `SIGTERM`, ends the server at once.
 
 ### Limits
 
@@ -609,7 +610,7 @@ GITAWAY=http://127.0.0.1:8420
 read -rs KEY  # paste the key and press Enter
 ```
 
-Errors are `{ "message": "..." }`. Those of status 409, and the 403, also have a `code`.
+Errors are `{ "message": "..." }`. Those of status 409, the 403 and the 503 of a stopping server also have a `code`.
 
 | Status | Meaning |
 | --- | --- |
@@ -621,7 +622,7 @@ Errors are `{ "message": "..." }`. Those of status 409, and the 403, also have a
 | 413 | The body is bigger than 32 KiB, sent in chunks, or in a request that can't have one |
 | 429 | Too many requests with a wrong key. See `Retry-After` |
 | 500 | Something failed on the server. The detail is only in its console |
-| 503 | The server is busy with 4 requests. Try again |
+| 503 | The server is busy with 4 requests, or it is stopping (`stopping`): nothing was committed. Try again |
 | 504 | Git took too long |
 
 Only `POST` requests have a body: a JSON object with `Content-Type: application/json`, of up to 32 KiB.

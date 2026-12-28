@@ -76,9 +76,10 @@ export class GitRunner {
         cwd,
         env: buildEnv(options),
         stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
-        // Its own process group, to end it with the programs that it starts. Also, Ctrl+C
-        // on the server doesn't reach it, and gpg and ssh have no terminal to ask in.
-        detached: write,
+        // Its own process group, to end it with the programs that it starts. Also, Ctrl+C on
+        // the server doesn't reach it, so the server ends what it was doing, and gpg and ssh
+        // have no terminal to ask in.
+        detached: true,
       });
 
       const chunks: Buffer[] = [];

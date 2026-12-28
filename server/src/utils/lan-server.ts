@@ -37,17 +37,23 @@ export type LanOptions = {
   onProblem?: (problems: string[]) => void;
 };
 
+// With keepConnections, the requests being answered are not cut
+type Close = (keepConnections?: boolean) => void;
+
 // Something open on the address of the interface. open returns how to close it.
 type Endpoint = {
-  open: (address: string, listening: (message: string) => void, failed: (message: string) => void) => () => void;
-  close?: (() => void) | undefined;
+  open: (address: string, listening: (message: string) => void, failed: (message: string) => void) => Close;
+  close?: Close | undefined;
   problem?: string | undefined;
 };
 
 // Answers on the local network, with discovery and TLS, while the interface has a private address. It
 // closes with the main server, and nothing that happens to it affects that one. Returns how to stop it
-// before that.
-export function startLanServer(mainServer: Server, options: LanOptions): () => void {
+// before that, which can leave the open connections to answer before the process ends.
+export function startLanServer(
+  mainServer: Server,
+  options: LanOptions,
+): (how?: { keepConnections: boolean }) => void {
   const { lan, devices, dependencies, limits = LAN_LIMITS, log = console.log } = options;
   const getNetworks = options.getNetworks ?? (() => getPrivateNetworks(lan.interface, networkInterfaces()));
   const port = lan.port ?? LAN_PORT;
@@ -109,11 +115,14 @@ export function startLanServer(mainServer: Server, options: LanOptions): () => v
         listening(`Answering on the local network (${lan.interface}, TCP port ${port})`);
       });
 
-      return () => {
+      return (keepConnections) => {
         isTcpListening = false;
+        // It also closes the connections that are not being answered
         server.close();
-        // Also the ones that have not ended their handshake
-        sockets.forEach((socket) => socket.destroy());
+        if (!keepConnections) {
+          // Also the ones that have not ended their handshake
+          sockets.forEach((socket) => socket.destroy());
+        }
       };
     },
   };
@@ -136,9 +145,9 @@ export function startLanServer(mainServer: Server, options: LanOptions): () => v
   }
 
   let current: string | undefined | null = null;
-  function closeAll(): void {
+  function closeAll(keepConnections = false): void {
     for (const endpoint of endpoints) {
-      endpoint.close?.();
+      endpoint.close?.(keepConnections);
       endpoint.close = undefined;
     }
   }
@@ -178,13 +187,15 @@ export function startLanServer(mainServer: Server, options: LanOptions): () => v
 
   check();
   const timer = setInterval(check, options.checkIntervalMs ?? CHECK_INTERVAL_MS).unref();
-  function stop(): void {
+  function stop(how?: { keepConnections: boolean }): void {
     isStopped = true;
     clearInterval(timer);
-    closeAll();
-    mainServer.off("close", stop);
+    closeAll(how?.keepConnections);
+    // Once it is stopped, the main server closing must not cut what was left
+    mainServer.off("close", onClose);
   }
-  mainServer.on("close", stop);
+  const onClose = () => stop();
+  mainServer.on("close", onClose);
 
   return stop;
 }

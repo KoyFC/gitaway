@@ -14,9 +14,20 @@ const MAX_MESSAGE_BYTES = 4096;
 const CONTROL_REGEX = /[^\P{Cc}\n]/u;
 
 export class RepoWriteController {
+  // The answers that have not left yet
+  private unanswered = new Set<Promise<void>>();
+
   constructor(private repoWriteService: RepoWriteService) {}
 
+  // Ends once the answers of the requests about commits are sent
+  async answered(): Promise<void> {
+    while (this.unanswered.size > 0) {
+      await Promise.all(this.unanswered);
+    }
+  }
+
   async previewCommit(req: Request, res: Response) {
+    this.track(res);
     const repo = parseRepoId(req.query.repo);
     const snapshot = parseSnapshot(req.query.snapshot);
 
@@ -28,6 +39,7 @@ export class RepoWriteController {
   }
 
   async commit(req: Request, res: Response) {
+    this.track(res);
     const repo = parseRepoId(req.body.repo);
     const snapshot = parseSnapshot(req.body.snapshot);
     const files = parseFiles(req.body.files);
@@ -43,6 +55,7 @@ export class RepoWriteController {
   }
 
   async cancelCommit(req: Request, res: Response) {
+    this.track(res);
     const repo = parseRepoId(req.body.repo);
     const operation = parseOperation(req.body.operation);
 
@@ -51,6 +64,13 @@ export class RepoWriteController {
     } catch (error) {
       handleWriteError(error, res);
     }
+  }
+
+  private track(res: Response): void {
+    // Also when the client leaves before
+    const sent = new Promise<void>((resolve) => res.once("close", () => resolve()));
+    this.unanswered.add(sent);
+    void sent.then(() => this.unanswered.delete(sent));
   }
 }
 

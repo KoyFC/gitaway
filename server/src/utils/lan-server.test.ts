@@ -470,3 +470,28 @@ test("it can be started again on the same ports right after stopping", { timeout
   assert.equal(await request(lan.port, key, key), "200");
   assert.equal((await ask(lan.udpPort, makeQuery(key)))?.length, 24);
 });
+
+// As when the server stops: the console may be waiting to know if its commit was made
+test("stopping can leave a request to be answered", { timeout: 10_000 }, async (t) => {
+  let answer: (() => void) | undefined;
+  const repoController = Object.create(dependencies.repoController) as typeof dependencies.repoController;
+  repoController.findAll = async (_req, res) => {
+    await new Promise<void>((resolve) => (answer = resolve));
+    res.json({});
+  };
+  const lan = await start({ dependencies: { ...dependencies, repoController } });
+  t.after(lan.close);
+  await until(() => lan.messages.length === 2);
+
+  const waiting = request(lan.port, key, key);
+  await until(() => answer !== undefined);
+  lan.stop({ keepConnections: true });
+  // As the main server does when it closes, and a second stop
+  lan.main.close();
+  await once(lan.main, "close");
+  lan.stop({ keepConnections: true });
+
+  answer!();
+  assert.equal(await waiting, "200");
+  await assertFreePorts(lan.port, lan.udpPort);
+});
