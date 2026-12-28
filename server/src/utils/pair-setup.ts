@@ -4,14 +4,26 @@ import { canWriteSomewhere, type Device } from "#contexts/devices/domain/device.
 import { PAIRING_NAME_MAX_BYTES, PIN_DIGITS } from "#contexts/devices/application/pairing.js";
 import type { Config, LanConfig } from "#utils/config.js";
 import { DISCOVERY_PORT } from "#utils/discovery.js";
-import { PAIR_PORT } from "#utils/pairing-server.js";
+import { PAIR_PORT, type PairingEnd } from "#utils/pairing-server.js";
 
-// What "npm run pair" decides, apart from the terminal that asks for it
+// What pairing decides, apart from the terminal of "npm run pair" or the local page that
+// ask for it
 
 const PC_NAME_MAX_CHARACTERS = 32;
 const DEVICE_NAME_MAX = 32;
 
 export type Firewall = "ufw" | "firewalld";
+
+// How a run of pairing can end
+export const END_MESSAGES: Record<PairingEnd["reason"], string> = {
+  paired: "Paired",
+  attempts: "Too many wrong PINs",
+  sessions: "Too many consoles tried to pair",
+  timeout: "The time to pair ran out",
+  lost: "The console left before saying that it saved the key",
+  listen: `Can't listen on port ${PAIR_PORT}`,
+  closed: "Cancelled",
+};
 
 export type Choice = {
   // Only those that the config did not have

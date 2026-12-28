@@ -2,7 +2,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { homedir, type NetworkInterfaceInfo, networkInterfaces } from "node:os";
 import { isAbsolute, resolve } from "node:path";
-import type { Device } from "#contexts/devices/domain/device.entity.js";
+import { canWriteSomewhere, type Device } from "#contexts/devices/domain/device.entity.js";
 import type { DeviceCommit } from "#contexts/repos/domain/device-commit.entity.js";
 import type { DeviceCommitRepository } from "#contexts/repos/infrastructure/device-commit.repository.contract.js";
 import { RepoLocationFilesystemRepository } from "#contexts/repos/infrastructure/repo-location.filesystem.repository.js";
@@ -93,24 +93,23 @@ export class SetupService {
 
   // The permission of a device: false, true or the paths of some repos
   async setWrite(revision: unknown, id: unknown, write: unknown): Promise<void> {
-    if (typeof write !== "boolean" && !(Array.isArray(write) && write.every((path) => typeof path === "string"))) {
-      throw invalidRequest("write must be true, false or a list of paths");
-    }
-    const paths = Array.isArray(write) ? [...new Set<string>(write)] : [];
+    const wanted = parseWrite(write);
     // Looked for before reading the file, as nothing slow can go between that and writing it
-    const found = paths.length > 0 ? (await this.getRepos()).repos.map(({ path }) => path) : [];
+    const found = await this.findRepoPaths(wanted);
 
     this.edit(revision, (config) => {
       const at = this.findDevice(config, id);
       const { write: old, ...device } = config.devices[at]!;
-      const known = new Set([...found, ...(Array.isArray(old) ? old : [])]);
-      if (!paths.every((path) => known.has(path))) {
-        throw new HttpError(400, "Only repos of your folders can be in the list", "unknown-repo");
-      }
+      checkRepoList(wanted, found, old);
       // Without the field, rather than with false or an empty list
-      const next = write === true || paths.length > 0 ? { ...device, write: write === true ? true : paths } : device;
+      const next = canWriteSomewhere({ ...device, write: wanted }) ? { ...device, write: wanted } : device;
       return { ...config, devices: config.devices.map((other, i) => (i === at ? next : other)) };
     });
+  }
+
+  // The repos that a list of permission can have. Only a list needs the search.
+  async findRepoPaths(write: boolean | string[]): Promise<string[]> {
+    return Array.isArray(write) && write.length > 0 ? (await this.getRepos()).repos.map(({ path }) => path) : [];
   }
 
   removeDevice(revision: unknown, id: unknown): void {
@@ -210,35 +209,50 @@ export class SetupService {
     return { commits };
   }
 
-  // The only way to change the config file. Nothing is awaited in it, so that no other
-  // change can go between reading the file and writing it.
-  private edit(revision: unknown, change: (config: Config) => Config): void {
-    const { configPath, checkConfig } = this.options;
-    let text: string | null;
-    try {
-      text = readConfigText(configPath);
-    } catch {
-      throw new HttpError(409, "The config file can't be read", "config-unreadable");
-    }
-    let config: Config;
-    try {
-      // Never over a file that is not valid, which would lose what it has
-      config = text === null ? { roots: [], devices: [] } : parseConfig(text);
-    } catch (error) {
-      throw new HttpError(409, `${(error as Error).message}. Fix the config file first`, "config-invalid");
-    }
+  // The config file as it is now, for a change made over what has that revision
+  readConfigAt(revision: unknown): Config {
+    const { config, text } = this.readFile();
     // Of what is in the disk, which may not be applied yet
     if (revision !== this.getRevision(text)) {
       throw new HttpError(409, "The config changed. Check it and try again", "config-changed");
     }
-    const next = change(config);
+    return config;
+  }
+
+  // A change over what the file has now, whatever it is. Nothing is awaited in it, so
+  // that no other change can go between reading the file and writing it.
+  update(change: (config: Config) => Config): void {
+    this.writeFile(change(this.readFile().config));
+  }
+
+  // As update, but refused if the file is not the one that the page showed
+  private edit(revision: unknown, change: (config: Config) => Config): void {
+    this.writeFile(change(this.readConfigAt(revision)));
+  }
+
+  private readFile(): { config: Config; text: string | null } {
+    let text: string | null;
     try {
-      writeConfig(configPath, next);
+      text = readConfigText(this.options.configPath);
+    } catch {
+      throw new HttpError(409, "The config file can't be read", "config-unreadable");
+    }
+    try {
+      // Never over a file that is not valid, which would lose what it has
+      return { config: text === null ? { roots: [], devices: [] } : parseConfig(text), text };
+    } catch (error) {
+      throw new HttpError(409, `${(error as Error).message}. Fix the config file first`, "config-invalid");
+    }
+  }
+
+  private writeFile(config: Config): void {
+    try {
+      writeConfig(this.options.configPath, config);
     } catch (error) {
       console.error(`Can't save the config file: ${(error as Error).message}`);
       throw new HttpError(500, "Can't save the config file. The log of gitaway says why", "config-not-saved");
     }
-    checkConfig();
+    this.options.checkConfig();
   }
 
   private getRevision(text: string | null): string {
@@ -316,8 +330,27 @@ export class SetupService {
   }
 }
 
-function invalidRequest(message: string): HttpError {
+export function invalidRequest(message: string): HttpError {
   return new HttpError(400, message, "invalid-request");
+}
+
+// The permission that the page asks for, without repeated repos
+export function parseWrite(write: unknown): boolean | string[] {
+  if (typeof write === "boolean") {
+    return write;
+  }
+  if (!Array.isArray(write) || !write.every((path) => typeof path === "string")) {
+    throw invalidRequest("write must be true, false or a list of paths");
+  }
+  return [...new Set<string>(write)];
+}
+
+// Each repo of a list is one of those found now, or was already in the one of the device
+export function checkRepoList(write: boolean | string[], found: string[], old: Device["write"]): void {
+  const known = new Set([...found, ...(Array.isArray(old) ? old : [])]);
+  if (Array.isArray(write) && !write.every((path) => known.has(path))) {
+    throw new HttpError(400, "Only repos of your folders can be in the list", "unknown-repo");
+  }
 }
 
 // The absolute path of a folder that exists, from what the user wrote or chose. It is not

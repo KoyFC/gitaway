@@ -37,8 +37,7 @@ Not built yet. The idea is that one computer that is always on, such as a mini P
 The idea is to install the server once and set it up without editing files, as [Sunshine](https://github.com/LizardByte/Sunshine) does. Linux first. [The local page](#the-web-page) already sets up the server: installing it as a service is still to do.
 
 1. **Start by itself:** a systemd service of the user, not of root, so that it uses the same git settings and keys.
-2. **Pairing with a PIN from the page:** it works from the terminal, with [`npm run pair`](#pairing-at-home). The page would reuse it, so that the PIN is typed there.
-3. **Maybe later:** a tray icon to see if it is running and open the page, and a package that does not need Node installed.
+2. **Maybe later:** a tray icon to see if it is running and open the page, and a package that does not need Node installed.
 
 The web page can give write permission, so only the PC itself can open it. A computer without a screen needs another safe way in, still to be decided. A full native interface is not planned, as it would repeat the web page.
 
@@ -81,7 +80,7 @@ make clean  # remove build output
 
 ## Pairing at home
 
-The console and the PC agree on a key with a 6-digit PIN. No file has to be made or edited by hand, on the SD card or on the PC. Both have to be in the same network.
+The console and the PC agree on a key with a 6-digit PIN. No file has to be made or edited by hand, on the SD card or on the PC. Both have to be in the same network. It is done from [the page](#pairing-from-the-page) of a running server, or from a terminal as here.
 
 1. Build the app with `make` in `3ds/`, copy `3ds/gitaway.3dsx` to `/3ds/gitaway.3dsx` on the SD card, and open gitaway from the Homebrew Launcher.
 2. On the PC, from `server/`:
@@ -114,9 +113,20 @@ If `npm run pair` ends before that, nothing was saved on the PC: run it again.
 
 Pairing again replaces the key when both sides agree: give the console the same name on the PC and answer yes to replacing it, and press A to replace it on the console. The console replaces the computer that has the name of the PC, the one that its pairing screens show. If it has that PC under another name, pairing adds a second one: move its `server` line, if any, to the new one, and delete the old one.
 
+### Pairing from the page
+
+With the server running, [open the page](#the-web-page), which does the same as `npm run pair`:
+
+1. If [the local network](#local-network) is off, turn it on under **Local network**.
+2. Under **Devices**, give the console a name, choose what it can do ([Letting a device commit](#letting-a-device-commit)) and press **Start pairing**. If there is already a device with that name, it starts with its permission, and you have to check **Replace its key**.
+3. In **Computers** of the console, press Y. Type on the page the PIN that it shows, within 3 minutes. 3 wrong ones end it. If the console does not find the PC, run in a terminal the [firewall](#firewall) commands that the page shows.
+4. When the page says that the PIN is right, press A on the console, within 2 minutes. **Only then.**
+
+Only one console is paired at a time. Closing the tab does not stop it: it ends on its own, or with **Cancel pairing**. It can't run at the same time as `npm run pair`.
+
 ## Configuration
 
-The config is in `~/.config/gitaway/config.json`, outside the repo so that it cannot be committed. Set `GITAWAY_CONFIG` to use another path. [`npm run pair`](#pairing-at-home) writes it. You can also do it by hand, and copy the key to the console yourself, as [Tailscale without pairing](#on-the-sd-card) needs:
+The config is in `~/.config/gitaway/config.json`, outside the repo so that it cannot be committed. Set `GITAWAY_CONFIG` to use another path. [Pairing](#pairing-at-home) and [the page](#the-web-page) write it. You can also do it by hand, and copy the key to the console yourself, as [Tailscale without pairing](#on-the-sd-card) needs:
 
 1. From `server/`, create the key of your device. This also creates the file:
 
@@ -137,7 +147,7 @@ The config is in `~/.config/gitaway/config.json`, outside the repo so that it ca
 
 3. Start the server with `npm run dev`, or with `npm run build` and `npm start`.
 
-The server also starts without that file, with no folders and no devices, and reads it when it appears. To add a console, run `npm run pair`. To do it without pairing, create the file by hand with a folder in `roots`:
+The server also starts without that file, with no folders and no devices, and reads it when it appears. To add a console, [pair it](#pairing-at-home). To do it without pairing, create the file by hand with a folder in `roots`:
 
 ```bash
 mkdir -p ~/.config/gitaway
@@ -155,7 +165,7 @@ The server listens on `127.0.0.1:8420`, so only the PC itself can reach it, unle
 
 ### Letting a device commit
 
-A new device can only read. To let it commit, say yes when `npm run pair` asks, use **Change permission** in [the page](#the-web-page), or add `"write": true` to it:
+A new device can only read. To let it commit, say yes when `npm run pair` asks or choose it when pairing from the page, use **Change permission** in [the page](#the-web-page), or add `"write": true` to it:
 
 ```json
 { "name": "3ds", "keyHash": "...", "write": true }
@@ -192,7 +202,7 @@ It opens your browser with a link that works once and for a minute. In a termina
 
 | Part | What you see | What you can change |
 | --- | --- | --- |
-| Devices | In which repos each one can commit | **Change permission:** read only, every repo (it asks first) or only some. **Revoke:** its key stops working (it asks first) |
+| Devices | In which repos each one can commit | **Change permission:** read only, every repo (it asks first) or only some. **Revoke:** its key stops working (it asks first). [Pair a device](#pairing-from-the-page) |
 | Folders | The repos found in each one. They are searched when the page opens, when the folders change and when you come back to its tab | Add a folder, with **Check** to see how many repos it has before, or remove one. No file of it is deleted |
 | Local network | Its address, what can't be opened and the [firewall](#firewall) commands | Turn it on in one of the network cards of this PC, or off |
 | Last commits | The last 50 [commits of your devices](#history-of-commits) | Nothing |
@@ -330,9 +340,9 @@ At home, the console can find your PC and connect to it directly. The connection
 | --- | --- | --- |
 | UDP 8421 | The search | While the server runs with `lan` |
 | TCP 8421 (or your `port`) | The connection | While the server runs with `lan` |
-| UDP and TCP 8422 | Pairing | Only while `npm run pair` runs |
+| UDP and TCP 8422 | Pairing | Only while pairing, with `npm run pair` or from the page |
 
-`npm run pair` prints the commands for ufw or firewalld, the one that is running, with the network of your card. With `192.168.1.0/24` and ufw:
+`npm run pair` prints the commands for ufw or firewalld, the one that is running, with the network of your card, and the page shows them while the local network is on. The server never changes the firewall. With `192.168.1.0/24` and ufw:
 
 ```bash
 sudo ufw allow from 192.168.1.0/24 to any port 8421:8422 proto tcp
@@ -349,7 +359,7 @@ sudo firewall-cmd --reload
 
 With another firewall, allow those ports.
 
-Port 8422 can stay open, as nothing listens there when `npm run pair` is not running. To close it, delete the rules that include it (`delete` before `allow` in ufw; `--remove-port` instead of `--add-port` in firewalld, and then `--reload`) and add them again for 8421 only. With your own `port`, 8422 may have a rule of its own, which is the only one to delete.
+Port 8422 can stay open, as nothing listens there when no device is being paired. To close it, delete the rules that include it (`delete` before `allow` in ufw; `--remove-port` instead of `--add-port` in firewalld, and then `--reload`) and add them again for 8421 only. With your own `port`, 8422 may have a rule of its own, which is the only one to delete.
 
 The server only listens while the card has a private address (`10.x.x.x`, `172.16.x.x` to `172.31.x.x` or `192.168.x.x`), and only answers the devices of that network. Until then, it prints this, and it checks again every few seconds:
 
@@ -382,7 +392,7 @@ This applies to whatever network the PC or the console joins, not only to yours 
 - **Someone in the middle** can stop or delay the connection, but not read it or change it.
 - **Taking up the server:** it has limits of connections and of questions a second, and a few machines can use them all up, so your console can't get in. A flood can also keep one CPU core busy. In tests on the PC itself, the server kept answering on `127.0.0.1`, which Tailscale uses.
 
-While pairing, so only while `npm run pair` runs:
+While pairing, so only while `npm run pair` or a pairing from the page runs:
 
 - **What is visible:** anyone in the network can see the name of the PC, the port, and that it is pairing.
 - **Getting in the way:** others can make the pairing fail. They can't get the key, which never travels.
@@ -395,7 +405,7 @@ While pairing, so only while `npm run pair` runs:
 
 If it may have leaked, change the key, by [pairing again](#pairing-at-home):
 
-1. Run `npm run pair` on that PC. Give the console the **same name** as before, such as `3ds`, and answer yes to replacing its key. With another name, the old key would keep working. It asks again if the console can commit.
+1. Run `npm run pair` on that PC, or pair from its page. Give the console the **same name** as before, such as `3ds`, and answer yes to replacing its key. With another name, the old key would keep working. It asks again if the console can commit.
 2. On the console, press Y, type the PIN on the PC, and press A. It then asks to replace the computer with the name of the PC: press A again. If it does not ask, it has added a second one: see [pairing again](#pairing-at-home).
 
 When the PC says `Paired`, the old key stops working, with no restart. By hand, delete the device from `devices`, run `npm run device:add -- 3ds`, give it the same `write` as before, if it had one, and put the new key in `config.txt`.

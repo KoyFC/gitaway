@@ -1,117 +1,34 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { type AddressInfo } from "node:net";
-import type { NetworkInterfaceInfo } from "node:os";
 import { join } from "node:path";
 import { after, test, type TestContext } from "node:test";
-import express from "express";
 import { generateDeviceKey, hashDeviceKey } from "#contexts/devices/application/device-key.js";
-import { DeviceCommitFileRepository } from "#contexts/repos/infrastructure/device-commit.file.repository.js";
 import { GitRunner } from "#contexts/repos/infrastructure/git-runner.js";
-import { RepoLocationFilesystemRepository } from "#contexts/repos/infrastructure/repo-location.filesystem.repository.js";
-import { PageAccess } from "#contexts/setup/application/page-access.js";
-import { SetupController } from "#contexts/setup/application/setup.controller.js";
-import { SetupService, type SetupOptions } from "#contexts/setup/application/setup.service.js";
-import { pageRoutes } from "#routes/page.routes.js";
-import { loadServerConfig, readConfigText } from "#utils/config.js";
-import { updateDevices, watchConfig } from "#utils/config-watcher.js";
-import { createPageApp } from "#utils/create-page-app.js";
 import type { DialogResult } from "#utils/folder-dialog.js";
+import type { SetupOptions } from "#contexts/setup/application/setup.service.js";
+import { startSetupPage } from "#utils/test-page.js";
 import { createTempDir, TestRepo } from "#utils/test-repo.js";
 import { startTestServer } from "#utils/test-server.js";
 
 const temp = createTempDir();
 after(() => temp.remove());
-// The files of the page, which these tests don't look at
-const pageFolder = join(temp.path, "page");
-mkdirSync(pageFolder);
-for (const name of ["index.html", "style.css", "main.js"]) {
-  writeFileSync(join(pageFolder, name), "");
-}
-
 const repos = join(temp.path, "repos");
 const app1 = new TestRepo(join(repos, "app")).path;
 const web = new TestRepo(join(repos, "web")).path;
+
+const empty = join(temp.path, "empty");
+mkdirSync(empty);
 
 const KEY = generateDeviceKey();
 const KEY_HASH = hashDeviceKey(KEY);
 const OTHER_HASH = "cd".repeat(32);
 
-const card = (address: string): NetworkInterfaceInfo[] => [{
-  address, netmask: "255.255.255.0", family: "IPv4", internal: false, mac: "00:00:00:00:00:00", cidr: null,
-}];
-const INTERFACES = { test0: card("192.168.1.20"), test1: card("10.0.0.5") };
-
-let count = 0;
-
-// A page whose server applies the config file as index.ts does. null is without a file.
-async function start(t: TestContext, config: object | null, options: Partial<SetupOptions> = {}) {
-  const name = `config-${++count}`;
-  const configPath = join(temp.path, `${name}.json`);
-  if (config !== null) {
-    writeFileSync(configPath, JSON.stringify(config));
-  }
-  let text = readConfigText(configPath);
-  let applied = loadServerConfig(configPath, text);
-  const { devices } = applied;
-  const locationRepository = new RepoLocationFilesystemRepository(applied.roots);
-  // Its interval never comes, so only what the service asks for is applied
-  const watcher = watchConfig(configPath, (next, nextText) => {
-    updateDevices(devices, next.devices);
-    applied = { ...next, devices };
-    text = nextText;
-    locationRepository.setRoots(next.roots);
-  }, { text, intervalMs: 3_600_000, log: () => {} });
-  t.after(watcher.stop);
-
-  const service = new SetupService({
-    configPath,
-    pcName: "My PC",
-    getApplied: () => ({ config: applied, text }),
-    checkConfig: watcher.check,
-    getLanProblems: () => [],
-    locationRepository,
-    commitRepository: new DeviceCommitFileRepository(join(temp.path, `${name}.jsonl`)),
-    getInterfaces: () => INTERFACES,
-    isPhysical: () => true,
-    findFirewall: () => "ufw",
+// The window of the folders always chooses the repos
+const start = (t: TestContext, config: object | null, options: Partial<SetupOptions> = {}) =>
+  startSetupPage(t, temp.path, config, {
     folderDialog: { isAvailable: () => true, choose: async () => ({ status: "done", path: repos }) },
     ...options,
   });
-  const access = new PageAccess();
-  const app = createPageApp(express(), { folder: pageFolder, routes: pageRoutes(access, new SetupController(service)) });
-  const server = app.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => {
-    server.close();
-    server.closeAllConnections();
-  });
-  const token = access.openSession(access.createCode())!;
-  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/page/api`;
-  // Everything that the page was told, to check what is never in it
-  let received = "";
-
-  async function request(path: string, init: RequestInit): Promise<{ status: number; body: any }> {
-    const res = await fetch(`${baseUrl}/${path}`, init);
-    const answer = await res.text();
-    received += answer;
-    return { status: res.status, body: JSON.parse(answer) };
-  }
-  const headers = { Authorization: `Bearer ${token}` };
-  const post = (path: string, body: unknown, signal?: AbortSignal) => request(path, {
-    method: "POST",
-    headers: { ...headers, "Content-Type": "application/json", Origin: new URL(baseUrl).origin },
-    body: JSON.stringify(body),
-    ...(signal && { signal }),
-  });
-  const state = async () => (await request("state", { headers })).body;
-  // With the revision of what the page shows now
-  const change = async (path: string, body: object) => post(path, { revision: (await state()).revision, ...body });
-  const file = () => JSON.parse(readFileSync(configPath, "utf8"));
-
-  return { post, state, change, file, configPath, devices, baseUrl, received: () => received };
-}
 
 const code = ({ status, body }: { status: number; body: any }) => [status, body.code];
 
@@ -232,7 +149,7 @@ test("folders are checked, added as they are written and removed", async (t) => 
 
   // HOME is the temporary folder
   assert.deepEqual((await server.post("folders/check", { path: "~/repos/" })).body, { path: repos, repos: 2 });
-  assert.deepEqual((await server.post("folders/check", { path: pageFolder })).body, { path: pageFolder, repos: 0 });
+  assert.deepEqual((await server.post("folders/check", { path: empty })).body, { path: empty, repos: 0 });
   assert.deepEqual((await server.state()).folders, [{ path: gone, problem: "Not found" }]);
 
   assert.equal((await server.change("folders/add", { path: `${link}/` })).status, 200);

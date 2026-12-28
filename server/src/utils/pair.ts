@@ -7,20 +7,12 @@ import { type Config, getConfigPath, type LanConfig, readConfig, writeConfig } f
 import { NAME_REGEX } from "#utils/device-name.js";
 import { LAN_PORT } from "#utils/lan-server.js";
 import { findLanInterfaces, getNetworkCidr, getPrivateNetworks, type Network } from "#utils/network.js";
-import { applyPairing, expandHome, findFirewall, getFirewallHint, getPcName, parsePin } from "#utils/pair-setup.js";
+import {
+  applyPairing, END_MESSAGES, expandHome, findFirewall, getFirewallHint, getPcName, parsePin,
+} from "#utils/pair-setup.js";
 import { PAIR_PORT, type Pairing, type PairingEnd, startPairing } from "#utils/pairing-server.js";
 
 // Adds a device that shows a PIN, asking for what the server needs. Run it with: npm run pair
-
-const END_MESSAGES: Record<PairingEnd["reason"], string> = {
-  paired: "Paired",
-  attempts: "Too many wrong PINs",
-  sessions: "Too many consoles tried to pair",
-  timeout: "The time to pair ran out",
-  lost: "The console left before saying that it saved the key",
-  listen: `Can't listen on port ${PAIR_PORT}`,
-  closed: "Cancelled",
-};
 
 // Aborted by Ctrl+C and Ctrl+D
 const cancel = new AbortController();

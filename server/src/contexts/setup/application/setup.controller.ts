@@ -1,11 +1,12 @@
 import type { Request, Response } from "express";
+import type { PairingService } from "#contexts/setup/application/pairing.service.js";
 import type { SetupService } from "#contexts/setup/application/setup.service.js";
 
 export class SetupController {
-  constructor(private setupService: SetupService) {}
+  constructor(private setupService: SetupService, private pairingService: PairingService) {}
 
   getState(_req: Request, res: Response) {
-    res.json(this.setupService.getState());
+    res.json({ ...this.setupService.getState(), pairing: this.pairingService.getState() });
   }
 
   async getRepos(_req: Request, res: Response) {
@@ -60,6 +61,21 @@ export class SetupController {
   setLan(req: Request, res: Response) {
     const { revision, interface: card } = req.body;
     this.setupService.setLan(revision, card);
+    this.getState(req, res);
+  }
+
+  async startPairing(req: Request, res: Response) {
+    const { revision, name, write, replace } = req.body;
+    await this.pairingService.start(revision, name, write, replace);
+    this.getState(req, res);
+  }
+
+  enterPin(req: Request, res: Response) {
+    res.json({ result: this.pairingService.enterPin(req.body.pin) });
+  }
+
+  cancelPairing(req: Request, res: Response) {
+    this.pairingService.cancel();
     this.getState(req, res);
   }
 }

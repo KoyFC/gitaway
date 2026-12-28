@@ -20,6 +20,57 @@
         <h2 id="devices-title" tabindex="-1">Devices</h2>
         <p id="devices-message" class="message" role="alert" hidden></p>
         <div id="devices"></div>
+        <!-- Outside of what is drawn again, so that what is typed stays -->
+        <div id="pairing" class="box">
+          <h3 id="pairing-title">Pair a device</h3>
+          <p id="pairing-message" class="message" role="alert" hidden></p>
+          <form id="pair-form" aria-labelledby="pairing-title">
+            <label for="pair-name">Name of the device</label>
+            <input id="pair-name" type="text" value="3ds" maxlength="32" pattern="[A-Za-z0-9_\-]{1,32}" title="Letters, digits, - and _" autocomplete="off" spellcheck="false" required>
+            <p id="pair-existing" class="muted" hidden></p>
+            <label id="pair-replace-row" class="choice" hidden><input id="pair-replace" type="checkbox"><span>Replace its key</span></label>
+            <fieldset>
+              <legend class="muted">What it can do</legend>
+              <label class="choice"><input type="radio" name="pair-mode" value="none" checked><span>Read only</span></label>
+              <label class="choice"><input type="radio" name="pair-mode" value="all"><span>Every repo, also new ones</span></label>
+              <label class="choice"><input type="radio" name="pair-mode" value="some"><span>Only these repos</span></label>
+              <div id="pair-repos" class="indented" hidden></div>
+            </fieldset>
+            <p id="pair-lan" class="muted" hidden></p>
+            <div class="actions">
+              <button type="submit" id="pair-start">Start pairing</button>
+            </div>
+          </form>
+          <div id="pair-run" hidden>
+            <p id="pair-status" role="status" tabindex="-1"></p>
+            <!-- Not announced, as it changes each second -->
+            <p id="pair-time" class="muted"></p>
+            <form id="pin-form">
+              <label for="pin">PIN that the console shows</label>
+              <input id="pin" type="text" inputmode="numeric" maxlength="11" autocomplete="off" required>
+              <div class="actions">
+                <button type="submit" id="pin-send">Send PIN</button>
+              </div>
+              <p id="pin-result" class="message" role="status" hidden></p>
+              <div id="pair-firewall" hidden>
+                <p class="muted">If the console does not find this PC, the firewall may block it. Run this in a terminal:</p>
+                <pre></pre>
+                <div class="actions">
+                  <button type="button" id="pair-copy">Copy</button>
+                </div>
+              </div>
+            </form>
+            <div class="actions">
+              <button type="button" id="pair-cancel" class="danger">Cancel pairing</button>
+            </div>
+          </div>
+          <div id="pair-end" hidden>
+            <p id="pair-end-text" role="status"></p>
+            <div class="actions">
+              <button type="button" id="pair-dismiss">OK</button>
+            </div>
+          </div>
+        </div>
       </section>
       <section aria-labelledby="folders-title">
         <h2 id="folders-title" tabindex="-1">Folders</h2>

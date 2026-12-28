@@ -21,10 +21,17 @@ type State = {
   interfaces: { name: string; address: string }[];
   firewall: string | null;
   canChooseFolder: boolean;
+  pairing: PairingState;
 };
+type PairingState =
+  | { step: "idle" }
+  | { step: "waiting"; name: string; endsAt: number }
+  | { step: "accepted"; name: string; endsAt: number }
+  | { step: "paired"; name: string; asked: string }
+  | { step: "failed"; message: string };
 type Repo = { path: string; name: string; folder: string };
 type Commit = { date: string; device: string; repo: string; branch: string; hash: string; title: string };
-type Section = "devices" | "folders" | "lan";
+type Section = "devices" | "folders" | "lan" | "pairing";
 
 class SessionOver extends Error {}
 // The server answered, but with an error
@@ -119,11 +126,17 @@ let chosenCard = "";
 
 function render(state: State): void {
   current = state;
+  // The repos of the old folders say nothing about the new ones
+  if (searched !== null && JSON.stringify(state.folders) !== searched) {
+    repos = null;
+    searched = null;
+  }
   byId("pc").textContent = state.pcName;
   setMessage("problem", state.configProblem ?? "");
   drawDevices(state);
   drawFolders(state);
   drawLan(state);
+  drawPairing(state);
   byId("choose-folder").hidden = !state.canChooseFolder;
   byId("content").hidden = false;
 }
@@ -142,7 +155,7 @@ function drawDevices({ devices }: State): void {
   }
   draw("devices", [devices, repos === null], () => {
     if (devices.length === 0) {
-      return [element("p", "No devices yet. Add one with: npm run pair", "muted")];
+      return [element("p", "No devices yet. Pair one below", "muted")];
     }
     return [list(devices.map((device) => buildDevice(device)))];
   });
@@ -205,9 +218,22 @@ function closeEditor(): void {
   focusDevice(id);
 }
 
+// Only those that have a checkbox: the others can't be unchecked
+function getShownPaths(paths: Set<string>, listed: Write): string[] {
+  // While they are looked for, the server says which ones it does not take
+  if (repos === null) {
+    return [...paths];
+  }
+  const shown = new Set([...repos.map(({ path }) => path), ...(Array.isArray(listed) ? listed : [])]);
+  return [...paths].filter((path) => shown.has(path));
+}
+
 // The repos that can be in the list, and those that are in it but are not found now
 function buildRepoChoices(paths: Set<string>, listed: Write): Node[] {
-  const found = new Map((repos ?? []).map(({ path, name }) => [path, name]));
+  if (repos === null) {
+    return [element("p", "Looking for repos...", "muted")];
+  }
+  const found = new Map(repos.map(({ path, name }) => [path, name]));
   const gone = (Array.isArray(listed) ? listed : []).filter((path) => !found.has(path));
   const all = [
     ...[...found].map(([path, name]) => [path, `${name} (${path})`] as const),
@@ -267,7 +293,7 @@ async function saveWrite(device: Device, fields: HTMLFieldSetElement, save: HTML
   ))) {
     return;
   }
-  const write = edit.mode === "some" ? [...edit.paths] : edit.mode === "all";
+  const write = edit.mode === "some" ? getShownPaths(edit.paths, device.write) : edit.mode === "all";
   fields.disabled = true;
   const state = await change("devices", "devices/write", { revision: edit.revision, id: edit.id, write });
   fields.disabled = false;
@@ -361,6 +387,7 @@ async function removeFolder(path: string, self: HTMLButtonElement): Promise<void
   if (state) {
     render(state);
     byId("folders-title").focus();
+    void poll();
   }
 }
 
@@ -446,6 +473,8 @@ async function addFound(): Promise<void> {
     byId<HTMLInputElement>("folder-path").value = "";
     render(state);
     byId("folder-path").focus();
+    // Its repos are looked for now
+    void poll();
   } else if (current) {
     folder.revision = current.revision;
   }
@@ -468,12 +497,7 @@ function drawLan({ lan, interfaces, firewall }: State): void {
       parts.push(element("div", [button("Turn off", (self) => void setLan(null, self))], "actions"));
     }
     if (firewall !== null) {
-      const copy = button("Copy", () => {
-        navigator.clipboard.writeText(firewall).then(
-          () => (copy.textContent = "Copied"),
-          () => say("lan", "Can't copy. Select the commands and copy them"),
-        );
-      });
+      const copy = button("Copy", () => copyText(firewall, copy, "lan"));
       parts.push(
         element("p", "If the firewall blocks a device, run this in a terminal:", "muted"),
         element("pre", firewall),
@@ -512,6 +536,214 @@ async function setLan(card: string | null, self: HTMLButtonElement): Promise<voi
   if (state) {
     render(state);
     byId("lan-title").focus();
+  }
+}
+
+function copyText(text: string, self: HTMLElement, section: Section): void {
+  navigator.clipboard.writeText(text).then(
+    () => (self.textContent = "Copied"),
+    () => say(section, "Can't copy. Select the commands and copy them"),
+  );
+}
+
+// The permission chosen for the device to pair
+const pairPaths = new Set<string>();
+// The name and permission of the device that the form was filled with, as its key would
+// be replaced, or null if there is none with the name
+let pairMatch: string | null = null;
+let pairName = "";
+// Counts the times that the permission was set, so that its checkboxes are drawn again
+let pairFills = 0;
+// Of what the form was filled with, or null if it was not touched
+let pairRevision: string | null = null;
+let pairStep: PairingState["step"] = "idle";
+
+function getPairMode(): string {
+  return document.querySelector<HTMLInputElement>('input[name="pair-mode"]:checked')!.value;
+}
+
+function setPairMode(mode: "none" | "all" | "some"): void {
+  document.querySelector<HTMLInputElement>(`input[name="pair-mode"][value="${mode}"]`)!.checked = true;
+}
+
+// A device with the chosen name is replaced, so the form starts with what it can do
+function drawPairForm({ devices, lan }: State): void {
+  const name = byId<HTMLInputElement>("pair-name").value;
+  const device = devices.find((other) => other.name === name);
+  const match = device ? JSON.stringify([name, device.write]) : null;
+  // Not over what the user chose for the same name: the start is refused, and then it is
+  const isKept = pairRevision !== null && name === pairName;
+  pairName = name;
+  if (match !== pairMatch && !isKept) {
+    pairPaths.clear();
+    if (device) {
+      setPairMode(device.write === true ? "all" : device.write === false ? "none" : "some");
+      (Array.isArray(device.write) ? device.write : []).forEach((path) => pairPaths.add(path));
+    } else {
+      setPairMode("none");
+    }
+    byId<HTMLInputElement>("pair-replace").checked = false;
+    pairMatch = match;
+    pairRevision = null;
+    pairFills++;
+  }
+  byId("pair-replace-row").hidden = !device;
+  byId<HTMLInputElement>("pair-replace").required = device !== undefined;
+  setMessage("pair-existing", device
+    ? `There is already a device with this name. Now: ${describeShort(device.write)}`
+    : "");
+
+  const some = byId("pair-repos");
+  some.hidden = getPairMode() !== "some";
+  draw("pair-repos", [pairFills, repos, device?.write ?? false], () => buildRepoChoices(pairPaths, device?.write ?? false));
+
+  const problem = lan === null ? "Turn the local network on first, below"
+    : lan.address === null ? `Waiting for ${lan.interface} to have a private IPv4 address` : "";
+  setMessage("pair-lan", problem);
+  byId<HTMLButtonElement>("pair-start").disabled = problem !== "" || isStarting;
+}
+
+function describeShort(write: Write): string {
+  if (Array.isArray(write)) {
+    return `commits in ${write.length === 1 ? "1 repo" : `${write.length} repos`}`;
+  }
+  return write ? "commits in every repo" : "read only";
+}
+
+function drawPairing(state: State): void {
+  const { pairing, firewall } = state;
+  const { step } = pairing;
+  const isRunning = pairing.step === "waiting" || pairing.step === "accepted";
+  // Before anything is hidden, which would take the focus away
+  const hadFocus = document.activeElement === document.body || byId("pairing").contains(document.activeElement);
+
+  byId("pair-form").hidden = step !== "idle";
+  byId("pair-run").hidden = !isRunning;
+  byId("pair-end").hidden = step !== "paired" && step !== "failed";
+  byId("pin-form").hidden = step !== "waiting";
+
+  if (pairing.step === "idle") {
+    drawPairForm(state);
+  } else if (pairing.step === "waiting") {
+    setMessage("pair-status", `Pairing ${pairing.name}. On the 3DS, press Y in Computers, and type here the PIN `
+      + "that it shows. 3 wrong PINs end it");
+    byId("pair-firewall").hidden = firewall === null;
+    // Only when it changes, so that a selection is not lost
+    const commands = byId("pair-firewall").querySelector("pre")!;
+    if (commands.textContent !== (firewall ?? "")) {
+      commands.textContent = firewall;
+    }
+  } else if (pairing.step === "accepted") {
+    setMessage("pair-status", "The PIN is right. Now press A on the console");
+  } else if (pairing.step === "paired") {
+    setMessage("pair-end-text", pairing.name === pairing.asked
+      ? `Paired ${pairing.name}`
+      : `Paired as ${pairing.name}, as another device called ${pairing.asked} was added meanwhile`);
+  } else {
+    setMessage("pair-end-text", pairing.message);
+  }
+  drawTime();
+
+  if (step !== pairStep) {
+    pairStep = step;
+    if (step !== "waiting") {
+      byId<HTMLInputElement>("pin").value = "";
+      setMessage("pin-result", "");
+    }
+    if (hadFocus) {
+      const target = { idle: "pair-name", waiting: "pin", accepted: "pair-status", paired: "pair-dismiss", failed: "pair-dismiss" };
+      byId(target[step]).focus();
+    }
+  }
+}
+
+// The time that is left of the run
+function drawTime(): void {
+  const pairing = current?.pairing;
+  let text = "";
+  if (pairing && (pairing.step === "waiting" || pairing.step === "accepted")) {
+    const seconds = Math.max(0, Math.ceil((pairing.endsAt - Date.now()) / 1000));
+    text = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} left`;
+  }
+  setMessage("pair-time", text);
+}
+
+// While the start is asked for
+let isStarting = false;
+
+async function startPairing(): Promise<void> {
+  const name = byId<HTMLInputElement>("pair-name").value;
+  const replace = byId<HTMLInputElement>("pair-replace").checked;
+  const mode = getPairMode();
+  const old = current!.devices.find((device) => device.name === name);
+  const write = mode === "some" ? getShownPaths(pairPaths, old?.write ?? false) : mode === "all";
+  const revision = pairRevision ?? current!.revision;
+  const start = byId<HTMLButtonElement>("pair-start");
+  say("pairing", "");
+  if (write === true && old?.write !== true && !(await confirmAction(
+    `Let ${name} commit in every repo?`,
+    `${name} will be able to create commits, with your name, in every repo of your folders, `
+      + "also in the ones that you add later.",
+    "Allow every repo",
+    start,
+  ))) {
+    return;
+  }
+  isStarting = true;
+  start.disabled = true;
+  const state = await change("pairing", "pairing/start", { revision, name, write, replace });
+  isStarting = false;
+  start.disabled = false;
+  if (state) {
+    render(state);
+  } else if (current) {
+    // Filled again if the device changed, and then it is of what there is now
+    pairRevision = null;
+    drawPairForm(current);
+    pairRevision = current.revision;
+    start.focus();
+  }
+}
+
+async function sendPin(): Promise<void> {
+  const input = byId<HTMLInputElement>("pin");
+  const send = byId<HTMLButtonElement>("pin-send");
+  say("pairing", "");
+  setMessage("pin-result", "");
+  input.disabled = send.disabled = true;
+  edits++;
+  try {
+    const { result } = await post<{ result: "accepted" | "wrong" | "none" }>("pairing/pin", { pin: input.value });
+    edits++;
+    if (result === "wrong") {
+      input.value = "";
+      setMessage("pin-result", "Wrong PIN");
+    } else if (result === "none") {
+      setMessage("pin-result", "No console is showing a PIN yet");
+    }
+    input.disabled = send.disabled = false;
+    input.focus();
+    await refresh();
+  } catch (error) {
+    edits++;
+    fail("pairing", error);
+  } finally {
+    input.disabled = send.disabled = false;
+  }
+}
+
+// Cancels the run, or forgets how the last one ended
+async function cancelPairing(self: HTMLButtonElement): Promise<void> {
+  say("pairing", "");
+  self.disabled = true;
+  const state = await change("pairing", "pairing/cancel", {});
+  self.disabled = false;
+  if (state) {
+    // For the next one, the agreement to replace a key is asked again
+    byId<HTMLInputElement>("pair-replace").checked = false;
+    pairMatch = null;
+    render(state);
+    byId("pair-name").focus();
   }
 }
 
@@ -580,7 +812,10 @@ function post<T>(path: string, body: unknown): Promise<T> {
 async function change(section: Section, path: string, body: unknown): Promise<State | undefined> {
   edits++;
   try {
-    return await post<State>(path, body);
+    const state = await post<State>(path, body);
+    // The user knows about this change, so it doesn't refuse the start of a pairing
+    pairRevision = null;
+    return state;
   } catch (error) {
     if (error instanceof ServerError && error.code === "config-changed") {
       say(section, CHECK_AGAIN);
@@ -620,11 +855,6 @@ async function refresh(): Promise<void> {
     return;
   }
   const folders = JSON.stringify(state.folders);
-  // The repos of the old folders say nothing about the new ones
-  if (searched !== null && folders !== searched) {
-    repos = null;
-    searched = null;
-  }
   render(state);
   // Looking for them walks the disk, so only when the folders change
   if (folders !== searched) {
@@ -684,6 +914,28 @@ function listen(): void {
     hideFound();
     byId("folder-path").focus();
   });
+  byId("pair-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    void startPairing();
+  });
+  byId("pair-form").addEventListener("input", (event) => {
+    const input = event.target as HTMLInputElement;
+    if (current && (input.name === "pair-mode" || input.id === "pair-name")) {
+      drawPairForm(current);
+    }
+    // What the user chose is of what is shown now
+    pairRevision ??= current?.revision ?? null;
+  });
+  byId("pin-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    void sendPin();
+  });
+  byId("pair-copy").addEventListener("click", () =>
+    copyText(current?.firewall ?? "", byId("pair-copy"), "pairing"));
+  for (const id of ["pair-cancel", "pair-dismiss"]) {
+    byId<HTMLButtonElement>(id).addEventListener("click", () => void cancelPairing(byId<HTMLButtonElement>(id)));
+  }
+  setInterval(drawTime, 1_000);
   const dialog = byId<HTMLDialogElement>("confirm");
   byId("confirm-yes").addEventListener("click", () => dialog.close("yes"));
   byId("confirm-no").addEventListener("click", () => dialog.close());

@@ -34,6 +34,9 @@ export function pageRoutes(access: PageAccess, setupController: SetupController)
   router.post("/folders/remove", readBody, (req, res) => setupController.removeFolder(req, res));
   router.post("/folders/choose", readBody, (req, res) => setupController.chooseFolder(req, res));
   router.post("/lan", readBody, (req, res) => setupController.setLan(req, res));
+  router.post("/pairing/start", readBody, (req, res) => setupController.startPairing(req, res));
+  router.post("/pairing/pin", readBody, (req, res) => setupController.enterPin(req, res));
+  router.post("/pairing/cancel", readBody, (req, res) => setupController.cancelPairing(req, res));
 
   return router;
 }

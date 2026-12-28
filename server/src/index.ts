@@ -11,6 +11,7 @@ import { RepoWriteController } from "#contexts/repos/application/repo-write.cont
 import { RepoWriteService } from "#contexts/repos/application/repo-write.service.js";
 import { WriteQueue } from "#contexts/repos/application/write.queue.js";
 import { PageAccess } from "#contexts/setup/application/page-access.js";
+import { PairingService } from "#contexts/setup/application/pairing.service.js";
 import { SetupController } from "#contexts/setup/application/setup.controller.js";
 import { SetupService } from "#contexts/setup/application/setup.service.js";
 import { DeviceCommitFileRepository } from "#contexts/repos/infrastructure/device-commit.file.repository.js";
@@ -116,6 +117,8 @@ async function openPage(checkConfig: () => void): Promise<void> {
     locationRepository,
     commitRepository,
   });
+  const pairingService = new PairingService({ setup: setupService, pcName: getPcName(hostname()) });
+  server.on("close", () => pairingService.close());
   const page = await startPageServer({
     port: pagePort,
     runtimeDir: process.env.XDG_RUNTIME_DIR,
@@ -123,7 +126,7 @@ async function openPage(checkConfig: () => void): Promise<void> {
     app: createPageApp(express(), {
       // From src/utils and from dist/utils
       folder: fileURLToPath(new URL("../dist/page/", import.meta.url)),
-      routes: pageRoutes(access, new SetupController(setupService)),
+      routes: pageRoutes(access, new SetupController(setupService, pairingService)),
     }),
   });
   if (page) {

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { after, test, type TestContext } from "node:test";
 import express from "express";
 import { PageAccess } from "#contexts/setup/application/page-access.js";
+import { PairingService } from "#contexts/setup/application/pairing.service.js";
 import { SetupController } from "#contexts/setup/application/setup.controller.js";
 import { SetupService, type SetupOptions } from "#contexts/setup/application/setup.service.js";
 import { DeviceCommitFileRepository } from "#contexts/repos/infrastructure/device-commit.file.repository.js";
@@ -64,7 +65,7 @@ async function start(t: TestContext, name: string, config: object, options: Part
 
   const access = new PageAccess();
   const app = createPageApp(express(), {
-    folder: pageFolder, routes: pageRoutes(access, new SetupController(service)),
+    folder: pageFolder, routes: pageRoutes(access, new SetupController(service, new PairingService({ setup: service, pcName: "My PC" }))),
   });
   const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -119,6 +120,7 @@ test("the state has what the server uses, without the hashes of the keys", async
     lan: { interface: "test0", port: 8421, address: "192.168.1.20", problems: ["A problem"] },
     interfaces: [{ name: "test0", address: "192.168.1.20" }],
     canChooseFolder: false,
+    pairing: { step: "idle" },
   });
   assert.deepEqual(devices.map(({ id, ...device }: { id: string }) => device), [
     { name: "3ds", write: true },
