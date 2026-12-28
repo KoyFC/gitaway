@@ -61,40 +61,6 @@ bool parseServer(std::string_view text, Computer& out)
 	return address != 0;
 }
 
-// The key goes in a header, so a line break or a space in it can't be accepted
-bool isValidKey(std::string_view key)
-{
-	if (key.empty() || key.size() > MAX_KEY_LENGTH)
-		return false;
-	for (const char c : key)
-	{
-		const bool isLetter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-		if (!isLetter && !(c >= '0' && c <= '9') && c != '-' && c != '_')
-			return false;
-	}
-	return true;
-}
-
-// It is shown on screen, so it has to be text that can be drawn
-bool isValidName(std::string_view name)
-{
-	const char* p = name.data();
-	const char* end = p + name.size();
-	size_t characters = 0;
-	while (p < end)
-	{
-		const char* start = p;
-		const uint32_t character = decodeUtf8(p, end);
-		// Invalid bytes are read as this one, which can also be written
-		if (character == REPLACEMENT_CHARACTER && std::string_view(start, static_cast<size_t>(p - start)) != "\xEF\xBF\xBD")
-			return false;
-		if (character < 0x20 || (character >= 0x7F && character < 0xA0))
-			return false;
-		characters++;
-	}
-	return characters > 0 && characters <= MAX_NAME_CHARACTERS;
-}
-
 // The lines of one computer
 struct Block
 {
@@ -149,6 +115,40 @@ std::optional<std::string> addComputer(const Block& block, size_t number, Config
 }
 
 } // namespace
+
+// The key goes in a header, so a line break or a space in it can't be accepted
+bool isValidKey(std::string_view key)
+{
+	if (key.empty() || key.size() > MAX_KEY_LENGTH)
+		return false;
+	for (const char c : key)
+	{
+		const bool isLetter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+		if (!isLetter && !(c >= '0' && c <= '9') && c != '-' && c != '_')
+			return false;
+	}
+	return true;
+}
+
+// It is shown on screen, so it has to be text that can be drawn
+bool isValidName(std::string_view name)
+{
+	const char* p = name.data();
+	const char* end = p + name.size();
+	size_t characters = 0;
+	while (p < end)
+	{
+		const char* start = p;
+		const uint32_t character = decodeUtf8(p, end);
+		// Invalid bytes are read as this one, which can also be written
+		if (character == REPLACEMENT_CHARACTER && std::string_view(start, static_cast<size_t>(p - start)) != "\xEF\xBF\xBD")
+			return false;
+		if (character < 0x20 || (character >= 0x7F && character < 0xA0))
+			return false;
+		characters++;
+	}
+	return characters > 0 && characters <= MAX_NAME_CHARACTERS;
+}
 
 bool isPrivateAddress(uint32_t address)
 {

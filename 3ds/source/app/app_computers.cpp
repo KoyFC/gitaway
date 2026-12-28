@@ -13,7 +13,6 @@ namespace {
 namespace color = ui::color;
 
 constexpr char CONFIG_PATH[] = "sdmc:/3ds/gitaway/config.txt";
-constexpr size_t MAX_CONFIG_BYTES = 4096;
 
 const char* getRouteText(Route route)
 {

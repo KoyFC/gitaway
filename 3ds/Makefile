@@ -49,7 +49,7 @@ export _3DSXFLAGS += --smdh=$(OUTPUT).smdh
 HOSTCXX		?=	g++
 TEST_SOURCES	:=	$(wildcard source/core/*.cpp tests/*.cpp)
 
-.PHONY: all test deps clean
+.PHONY: all test pair-client deps clean
 
 all: deps/libts3ds/version
 	@mkdir -p $(BUILD)
@@ -61,6 +61,14 @@ test: deps/pc/version
 		$(MBEDTLS_FLAGS) -isystem deps/pc/include -Isource/core $(TEST_SOURCES) \
 		-Ldeps/pc/lib -lmbedtls -lmbedx509 -ltfpsacrypto -o $(BUILD)/tests
 	@$(BUILD)/tests
+
+# Pairs from the PC, to try the server against the code of the console
+pair-client: deps/pc/version
+	@mkdir -p $(BUILD)
+	@$(HOSTCXX) -std=gnu++20 -g -Wall -Wextra $(TEST_FLAGS) \
+		$(MBEDTLS_FLAGS) -isystem deps/pc/include -Isource/core $(wildcard source/core/*.cpp) \
+		tests/tools/pair_client.cpp tests/mbedtls_platform.cpp \
+		-Ldeps/pc/lib -lmbedtls -lmbedx509 -ltfpsacrypto -o $(BUILD)/pair_client
 
 # Downloaded and built only once, unless their options or changes do
 deps: deps/libts3ds/version deps/pc/version

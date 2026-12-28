@@ -5,6 +5,7 @@ void testApi();
 void testCommitList();
 void testComputerList();
 void testConfig();
+void testConfigEdit();
 void testConventionalCommit();
 void testDiffCache();
 void testDiscovery();
@@ -19,6 +20,7 @@ void testSelection();
 void testListView();
 void testReleaseGate();
 void testMessageLayout();
+void testPairing();
 
 int main()
 {
@@ -27,6 +29,7 @@ int main()
 	testCommitList();
 	testComputerList();
 	testConfig();
+	testConfigEdit();
 	testConventionalCommit();
 	testDiffCache();
 	testDiscovery();
@@ -41,6 +44,7 @@ int main()
 	testListView();
 	testReleaseGate();
 	testMessageLayout();
+	testPairing();
 
 	if (failures > 0)
 	{

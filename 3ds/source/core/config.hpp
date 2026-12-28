@@ -29,6 +29,14 @@ struct Config
 	std::string tailscaleKey;
 };
 
+// config.txt has to be shorter than this
+constexpr size_t MAX_CONFIG_BYTES = 4096;
+
+// The key goes in a header, so a line break or a space in it can't be accepted
+bool isValidKey(std::string_view key);
+// It is shown on screen, so it has to be text that can be drawn
+bool isValidName(std::string_view name);
+
 // If not, it is in the local network and nothing encrypts the connection
 bool isTailscaleAddress(uint32_t address);
 // Reserved for private networks, so it can't be a server on the Internet
