@@ -58,8 +58,8 @@ const char* getLanErrorMessage(RequestError error)
 	case RequestError::PcRefused:
 		return "Can't connect to the PC. Check that the server is running and that its firewall allows the port.";
 	case RequestError::LanRejected:
-		return "What answered could not show that it has this key, so nothing was sent to it. Check \"key\" in "
-			"config.txt, and that the server was restarted after adding the device.";
+		return "What answered could not show that it has this key, so nothing was sent to it. Pair again with Y "
+			"in the list of computers, or check \"key\" in config.txt.";
 	default:
 		return nullptr;
 	}
@@ -108,8 +108,8 @@ std::string getStatusMessage(int status, const std::string& serverMessage, bool 
 			return serverMessage;
 		break;
 	case 401:
-		return "The server rejected the key. Check \"key\" in config.txt, and that the server was restarted "
-			"after adding the device.";
+		return "The server rejected the key. Pair again with Y in the list of computers, or check \"key\" in "
+			"config.txt.";
 	case 404:
 		return isDiff ? "The file has no changes any more. Go back to the list."
 			: "The repo was not found. Go back and reload the list.";
@@ -141,6 +141,9 @@ const char* getBlockedText(const std::string& code)
 
 void App::update(const Input& input)
 {
+	// Nothing of what follows goes on meanwhile: there is no connection, nor a search
+	if (screen == Screen::Pair)
+		return updatePairing(input);
 	// A press on the frame where a list arrives was meant for what was drawn before
 	bool isListNew = false;
 	if (state == State::Loading && request.isFinished())
@@ -232,7 +235,9 @@ void App::update(const Input& input)
 
 	switch (screen)
 	{
+	// Handled before
 	case Screen::Computers:
+	case Screen::Pair:
 		break;
 	case Screen::Repos:
 		return updateList(repoView, input);
@@ -569,6 +574,9 @@ bool App::parseResponse()
 		layoutDetails();
 		break;
 	}
+	// It makes no requests
+	case Screen::Pair:
+		return false;
 	}
 	etag = request.getEtag();
 	return true;
@@ -663,6 +671,7 @@ void App::goBack()
 		break;
 	case Screen::Computers:
 	case Screen::Repos:
+	case Screen::Pair:
 		break;
 	}
 }
@@ -823,6 +832,8 @@ void App::openDiff()
 
 void App::drawTop() const
 {
+	if (screen == Screen::Pair)
+		return drawPairingTop();
 	if (screen == Screen::Computers)
 		return drawComputerDetails();
 	if (state == State::Loading)
@@ -835,6 +846,7 @@ void App::drawTop() const
 	switch (screen)
 	{
 	case Screen::Computers:
+	case Screen::Pair:
 		break;
 	case Screen::Repos:
 		return drawRepoDetails();
@@ -854,6 +866,8 @@ void App::drawTop() const
 
 void App::drawBottom() const
 {
+	if (screen == Screen::Pair)
+		return drawPairingBottom();
 	if (screen == Screen::Computers)
 		return drawComputerList();
 	if (state == State::Loading || state == State::Failed)
@@ -876,6 +890,7 @@ void App::drawBottom() const
 	switch (screen)
 	{
 	case Screen::Computers:
+	case Screen::Pair:
 		break;
 	case Screen::Repos:
 		return drawRepoList();

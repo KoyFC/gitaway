@@ -1,5 +1,6 @@
 #include "app.hpp"
 
+#include "config_file.hpp"
 #include "ui.hpp"
 #include "widgets.hpp"
 
@@ -11,8 +12,6 @@
 namespace {
 
 namespace color = ui::color;
-
-constexpr char CONFIG_PATH[] = "sdmc:/3ds/gitaway/config.txt";
 
 const char* getRouteText(Route route)
 {
@@ -43,7 +42,7 @@ u32 getRouteColor(Route route)
 constexpr char NO_WIFI[] = "There is no Wi-Fi connection. Turn it on, or check it in System Settings. Then press X.";
 constexpr char NOT_SEARCHED[] = "The console could not search the local network. Press X to try again.";
 constexpr char NOTHING_FOUND[] = "Nothing was found on this Wi-Fi. Check that the PC is in it, that its config.json "
-	"has \"lan\" and the key here, and that its firewall lets port 8421 in (UDP and TCP). X searches again.";
+	"has \"lan\" and the key here, and that its firewall lets port 8421 in (UDP and TCP). X searches again, Y pairs.";
 
 } // namespace
 
@@ -52,20 +51,21 @@ void App::readConfig()
 	config = {};
 	configError.clear();
 
-	FILE* file = fopen(CONFIG_PATH, "rb");
-	if (!file)
+	std::string text;
+	const ConfigFile::Status status = ConfigFile(CONFIG_FOLDER).read(text);
+	if (status != ConfigFile::Status::Found)
 	{
 		computers.setComputers({});
-		configError = "The file /3ds/gitaway/config.txt was not found on the SD card. The README explains how to create it.";
+		configError = status == ConfigFile::Status::Missing
+			? "The file /3ds/gitaway/config.txt was not found on the SD card. Press Y to pair with your PC, or create "
+				"it as the README explains."
+			: "The file /3ds/gitaway/config.txt could not be read.";
 		return;
 	}
-	char text[MAX_CONFIG_BYTES];
-	const size_t size = fread(text, 1, sizeof(text), file);
-	fclose(file);
 
 	Config newConfig;
-	const std::optional<std::string> problem = size == sizeof(text) ? "It is too big."
-		: parseConfig({text, size}, newConfig);
+	const std::optional<std::string> problem = text.size() >= MAX_CONFIG_BYTES ? "It is too big."
+		: parseConfig(text, newConfig);
 	if (problem)
 	{
 		computers.setComputers({});
@@ -186,6 +186,8 @@ void App::updateComputers(const Input& input)
 		readConfig();
 		return searchComputers();
 	}
+	if (input.down & KEY_Y)
+		return openPairing();
 
 	if (input.repeated & KEY_UP)
 		computers.move(-1);
@@ -345,9 +347,9 @@ void App::drawComputerList() const
 	});
 
 	if (!configError.empty())
-		drawFooterText("X Retry   START Exit");
+		drawFooterText("X Retry   Y Pair   START Exit");
 	else if (state == State::Loading)
-		drawFooterText("A Connect   B Cancel   START Exit");
+		drawFooterText("A Connect   B Cancel   Y Pair   START Exit");
 	else
-		drawFooterText("A Connect   X Search again   START Exit");
+		drawFooterText("A Connect   X Search   Y Pair   START Exit");
 }

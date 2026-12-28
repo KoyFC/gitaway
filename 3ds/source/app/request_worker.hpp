@@ -4,6 +4,7 @@
 #include "discovery.hpp"
 #include "http_request.hpp"
 #include "lan_connection.hpp"
+#include "pair_flow.hpp"
 #include "socket_stream.hpp"
 #include "tailnet.hpp"
 
@@ -74,6 +75,17 @@ public:
 	void search(const std::vector<std::string>& keys);
 	// Of the last search(), until the next one
 	SearchState getSearch();
+	// Looks for a PC that is waiting to pair, and pairs with it, after leaving Tailscale.
+	// It replaces the previous request, as start() does.
+	void startPairing();
+	// Of the last startPairing()
+	PairingStatus getPairing();
+	// Empty unless it has been accepted, and until it ends or is cancelled. Wipe the copy.
+	std::string getPairingKey();
+	// While the PIN is shown
+	void tryNextPc();
+	// Once the key is saved
+	void finishPairing();
 	// Discards the request and its response
 	void cancel();
 	bool isFinished();
@@ -94,19 +106,36 @@ public:
 private:
 	struct Job
 	{
+		enum class Kind
+		{
+			Request,
+			Search,
+			Pairing,
+		};
+
 		Connection connection;
 		std::string authKey;
 		std::string target;
 		std::string etag;
 		std::string body;
-		// If there are any, it is a search, and the rest is not used
+		// Only of a search
 		std::vector<std::string> searchKeys;
+		// A search and a pairing don't use the fields of a request
+		Kind kind = Kind::Request;
 	};
 
 	void replaceJob(Job job);
 	void run();
 	void runSearch(const std::vector<std::string>& keys);
 	void publishSearch(const std::vector<std::vector<Endpoint>>& found, RequestError result, bool isFinished);
+	void runPairing();
+	// The key is only given with Accepted
+	void publishPairing(const PairingStatus& status, const std::string& key = "");
+	void failPairing(PairingStatus status, PairingStatus::Failure failure);
+	// Returns if it was asked for, and forgets it
+	bool takeCommand(bool& command);
+	// With the lock taken
+	void forgetPairing();
 	void runJob(const Job& job);
 	void waitWhileIdle();
 	RequestError connect(const Connection& connection, const std::string& authKey);
@@ -125,7 +154,7 @@ private:
 	std::atomic<bool> isCancelled = false;
 	std::atomic<Phase> phase = Phase::Requesting;
 
-	// Protects these five
+	// Protects these nine
 	LightLock lock;
 	Job nextJob;
 	bool hasNextJob = false;
@@ -133,6 +162,11 @@ private:
 	// Not in request, which is reset when it is cancelled
 	bool isSent = false;
 	SearchState searchState;
+	PairingStatus pairingStatus;
+	std::string pairingKey;
+	// Pressed on the main thread, for the pairing that goes on
+	bool isNextPcWanted = false;
+	bool isFinishWanted = false;
 
 	// Only for the other thread, or for both when it has finished
 	RequestError error = RequestError::None;

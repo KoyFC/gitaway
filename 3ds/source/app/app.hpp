@@ -8,6 +8,7 @@
 #include "kept_repos.hpp"
 #include "list_view.hpp"
 #include "message_layout.hpp"
+#include "pair_flow.hpp"
 #include "patch.hpp"
 #include "preview.hpp"
 #include "release_gate.hpp"
@@ -106,6 +107,8 @@ struct ComputerData
 	bool needsKeyboard = false;
 };
 
+constexpr char CONFIG_FOLDER[] = "sdmc:/3ds/gitaway";
+
 // The screens (computers -> repos -> files -> diff, or the commit; and history ->
 // commit -> diff) and the request that fills each one
 class App : private ComputerData
@@ -151,6 +154,8 @@ private:
 		History,
 		HistoryCommit,
 		HistoryDiff,
+		// Adding a computer with a PIN
+		Pair,
 	};
 
 	enum class State
@@ -242,6 +247,14 @@ private:
 	void drawComputerDetails() const;
 	void drawComputerList() const;
 
+	// In app_pair.cpp
+	void openPairing();
+	void updatePairing(const Input& input);
+	void savePairing(bool canReplace);
+	void leavePairing();
+	void drawPairingTop() const;
+	void drawPairingBottom() const;
+
 	// In app_commit.cpp
 	void startCommit();
 	void editMessage();
@@ -297,6 +310,7 @@ private:
 	// How it is reached
 	Connection connection;
 	RequestWorker request;
+	PairFlow pairing;
 
 	// Of all the computers, kept while the app is open
 	KeptRepos kept;

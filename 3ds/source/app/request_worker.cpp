@@ -1,7 +1,9 @@
 #include "request_worker.hpp"
 
 #include "network.hpp"
+#include "pairing.hpp"
 
+#include <mbedtls/platform_util.h>
 #include <psa/crypto.h>
 
 namespace {
@@ -16,6 +18,8 @@ constexpr uint64_t MAX_IDLE_MS = 65'000;
 constexpr int64_t MIN_SLEEP_MS = 3'000;
 // After these errors in a row, leave Tailscale and start again from scratch
 constexpr int MAX_FAILURES = 2;
+// As long as "npm run pair" waits
+constexpr uint64_t PAIRING_SEARCH_MS = 180'000;
 
 uint64_t getTimeMs()
 {
@@ -43,6 +47,25 @@ RequestError toRequestError(Tailnet::Error error)
 		break;
 	}
 	return RequestError::Console;
+}
+
+PairingStatus::Failure toPairingFailure(PairingSession::Error error)
+{
+	switch (error)
+	{
+	case PairingSession::Error::Refused:
+		return PairingStatus::Failure::Refused;
+	case PairingSession::Error::Timeout:
+		return PairingStatus::Failure::Timeout;
+	case PairingSession::Error::Closed:
+		return PairingStatus::Failure::Closed;
+	case PairingSession::Error::Invalid:
+		return PairingStatus::Failure::Invalid;
+	case PairingSession::Error::None:
+	case PairingSession::Error::Internal:
+		break;
+	}
+	return PairingStatus::Failure::Internal;
 }
 
 } // namespace
@@ -89,7 +112,52 @@ void RequestWorker::start(const Connection& connection, const std::string& authK
 
 void RequestWorker::search(const std::vector<std::string>& keys)
 {
-	replaceJob({{}, "", "", "", "", keys});
+	replaceJob({{}, "", "", "", "", keys, Job::Kind::Search});
+}
+
+void RequestWorker::startPairing()
+{
+	replaceJob({{}, "", "", "", "", {}, Job::Kind::Pairing});
+}
+
+PairingStatus RequestWorker::getPairing()
+{
+	LightLock_Lock(&lock);
+	PairingStatus result = pairingStatus;
+	LightLock_Unlock(&lock);
+	return result;
+}
+
+std::string RequestWorker::getPairingKey()
+{
+	LightLock_Lock(&lock);
+	std::string result = pairingKey;
+	LightLock_Unlock(&lock);
+	return result;
+}
+
+void RequestWorker::tryNextPc()
+{
+	LightLock_Lock(&lock);
+	isNextPcWanted = true;
+	LightLock_Unlock(&lock);
+}
+
+void RequestWorker::finishPairing()
+{
+	LightLock_Lock(&lock);
+	isFinishWanted = true;
+	LightLock_Unlock(&lock);
+}
+
+void RequestWorker::forgetPairing()
+{
+	mbedtls_platform_zeroize(pairingKey.data(), pairingKey.size());
+	pairingKey.clear();
+	mbedtls_platform_zeroize(pairingStatus.pin.data(), pairingStatus.pin.size());
+	pairingStatus = {};
+	isNextPcWanted = false;
+	isFinishWanted = false;
 }
 
 SearchState RequestWorker::getSearch()
@@ -103,7 +171,9 @@ SearchState RequestWorker::getSearch()
 void RequestWorker::replaceJob(Job job)
 {
 	LightLock_Lock(&lock);
-	const bool isSearch = !job.searchKeys.empty();
+	const bool isSearch = job.kind == Job::Kind::Search;
+	const bool isPairing = job.kind == Job::Kind::Pairing;
+	forgetPairing();
 	if (isSearch)
 	{
 		searchState = {};
@@ -121,6 +191,11 @@ void RequestWorker::replaceJob(Job job)
 		isDone = true;
 		searchState.error = RequestError::Console;
 		searchState.isFinished = isSearch;
+		if (isPairing)
+		{
+			pairingStatus.stage = PairingStatus::Stage::Failed;
+			pairingStatus.failure = PairingStatus::Failure::Console;
+		}
 	}
 	LightLock_Unlock(&lock);
 }
@@ -130,6 +205,7 @@ void RequestWorker::cancel()
 	LightLock_Lock(&lock);
 	nextJob = {};
 	hasNextJob = false;
+	forgetPairing();
 	isCancelled = true;
 	isDone = false;
 	LightLock_Unlock(&lock);
@@ -185,9 +261,14 @@ void RequestWorker::run()
 			continue;
 		}
 
-		if (!job.searchKeys.empty())
+		if (job.kind == Job::Kind::Search)
 		{
 			runSearch(job.searchKeys);
+			continue;
+		}
+		if (job.kind == Job::Kind::Pairing)
+		{
+			runPairing();
 			continue;
 		}
 		runJob(job);
@@ -247,6 +328,177 @@ void RequestWorker::publishSearch(const std::vector<std::vector<Endpoint>>& foun
 	if (!isCancelled)
 		searchState = {found, isFinished, result};
 	LightLock_Unlock(&lock);
+}
+
+// The search and the session use PSA, so they only live here
+void RequestWorker::runPairing()
+{
+	// As in a search
+	disconnectAll();
+	failureCount = 0;
+	PairingStatus status;
+	if (!network::isWifiConnected())
+		return failPairing(status, PairingStatus::Failure::NoWifi);
+	if (!network::startSockets() || psa_crypto_init() != PSA_SUCCESS)
+		return failPairing(status, PairingStatus::Failure::Console);
+
+	std::vector<Endpoint> destinations;
+	for (const uint32_t address : network::getBroadcastAddresses())
+		destinations.push_back({address, PairingSearch::PORT});
+
+	PairingSearch search;
+	PairingSession session;
+	std::vector<PairingPc> pcs;
+	size_t next = 0;
+	bool isSearching = false;
+	bool hasSession = false;
+	bool wasPinShown = false;
+	// Why the last PC that was found could not be used
+	PairingStatus::Failure lastFailure = PairingStatus::Failure::NotFound;
+	const uint64_t startTime = getTimeMs();
+	const auto failSearch = [this, &search, &status] {
+		const bool isConnected = network::isWifiConnected();
+		// The sockets may be left from before the Wi-Fi changed
+		search.reset();
+		network::stopSockets();
+		failPairing(status, isConnected ? PairingStatus::Failure::Console : PairingStatus::Failure::NoWifi);
+	};
+
+	while (!isCancelled)
+	{
+		svcSleepThread(IDLE_WAIT_NS);
+		const uint64_t now = getTimeMs();
+		if (!hasSession)
+		{
+			if (isSearching)
+			{
+				isSearching = search.update(now);
+				if (isSearching)
+					continue;
+				pcs = search.getFound();
+				next = 0;
+				if (search.hasSendFailed())
+					return failSearch();
+			}
+			else if (next < pcs.size())
+			{
+				session.start(pcs[next].endpoint, now);
+				status.name = pcs[next].name;
+				status.pcCount = pcs.size();
+				publishPairing(status);
+				hasSession = true;
+				wasPinShown = false;
+				next++;
+			}
+			else if (now - startTime >= PAIRING_SEARCH_MS)
+				return failPairing(status, lastFailure);
+			else if (!network::isWifiConnected())
+				return failPairing(status, PairingStatus::Failure::NoWifi);
+			else if (!search.start(destinations, now))
+				return failSearch();
+			else
+				isSearching = true;
+			continue;
+		}
+
+		const PairingSession::State before = session.getState();
+		const PairingSession::State state = session.update(now);
+		if (state == PairingSession::State::Failed)
+		{
+			if (!network::isWifiConnected())
+				return failPairing(status, PairingStatus::Failure::NoWifi);
+			const PairingSession::Error reason = session.getError();
+			// An answer to the search can be of a PC that is not waiting any more
+			const bool isStale = !wasPinShown && (reason == PairingSession::Error::Refused
+				|| reason == PairingSession::Error::Closed
+				|| (reason == PairingSession::Error::Timeout && before == PairingSession::State::Connecting));
+			if (!isStale)
+				return failPairing(status, toPairingFailure(reason));
+			lastFailure = toPairingFailure(reason);
+			hasSession = false;
+			status = {};
+			publishPairing(status);
+			continue;
+		}
+
+		const PairingStatus::Stage shown = status.stage;
+		switch (state)
+		{
+		case PairingSession::State::ShowingPin:
+			wasPinShown = true;
+			status.stage = PairingStatus::Stage::ShowingPin;
+			status.pin = session.getPin();
+			if (takeCommand(isNextPcWanted) && pcs.size() > 1)
+			{
+				session.reset();
+				hasSession = false;
+				next %= pcs.size();
+				status.stage = PairingStatus::Stage::Searching;
+				status.pin.clear();
+			}
+			break;
+		case PairingSession::State::Accepted:
+			status.stage = PairingStatus::Stage::Accepted;
+			status.name = session.getName();
+			status.pin.clear();
+			if (shown != status.stage)
+				publishPairing(status, session.getKey());
+			if (takeCommand(isFinishWanted))
+			{
+				session.finish();
+				status.stage = PairingStatus::Stage::Finishing;
+				publishPairing(status);
+			}
+			continue;
+		case PairingSession::State::Done:
+			status.stage = PairingStatus::Stage::Done;
+			break;
+		default:
+			break;
+		}
+		if (shown != status.stage)
+			publishPairing(status);
+		// Until the PC closes, so that what was sent is not lost
+		if (state == PairingSession::State::Done && !session.isOpen())
+			return;
+	}
+}
+
+// Unless it has been replaced
+void RequestWorker::publishPairing(const PairingStatus& status, const std::string& key)
+{
+	LightLock_Lock(&lock);
+	if (!isCancelled)
+	{
+		pairingStatus = status;
+		if (status.stage == PairingStatus::Stage::Accepted)
+			pairingKey = key;
+		// Saved by then, or of no use
+		else
+		{
+			mbedtls_platform_zeroize(pairingKey.data(), pairingKey.size());
+			pairingKey.clear();
+		}
+	}
+	LightLock_Unlock(&lock);
+}
+
+void RequestWorker::failPairing(PairingStatus status, PairingStatus::Failure failure)
+{
+	status.stage = PairingStatus::Stage::Failed;
+	status.failure = failure;
+	status.pin.clear();
+	publishPairing(status);
+}
+
+bool RequestWorker::takeCommand(bool& command)
+{
+	LightLock_Lock(&lock);
+	const bool result = command && !isCancelled;
+	if (result)
+		command = false;
+	LightLock_Unlock(&lock);
+	return result;
 }
 
 void RequestWorker::waitWhileIdle()
