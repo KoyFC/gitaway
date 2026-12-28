@@ -122,17 +122,18 @@ void App::updateDiff(const Input& input)
 
 void App::scrollDiff(float lines, float columns, int visibleLines)
 {
-	const int maxLine = std::max(patch.getLineCount() - visibleLines, 0);
-	const int maxColumn = std::max(patch.getColumnCount() - VISIBLE_COLUMNS, 0);
-	topLine = std::clamp(topLine + lines, 0.0f, static_cast<float>(maxLine));
-	leftColumn = std::clamp(leftColumn + columns, 0.0f, static_cast<float>(maxColumn));
+	const int maxLine = std::max(loadedDiff.patch.getLineCount() - visibleLines, 0);
+	const int maxColumn = std::max(loadedDiff.patch.getColumnCount() - VISIBLE_COLUMNS, 0);
+	loadedDiff.topLine = std::clamp(loadedDiff.topLine + lines, 0.0f, static_cast<float>(maxLine));
+	loadedDiff.leftColumn = std::clamp(loadedDiff.leftColumn + columns, 0.0f, static_cast<float>(maxColumn));
 }
 
 // The lines that fit from top down
 void App::drawPatch(float top, int visibleLines) const
 {
-	const int firstLine = static_cast<int>(topLine);
-	const int firstColumn = static_cast<int>(leftColumn);
+	const Patch& patch = loadedDiff.patch;
+	const int firstLine = static_cast<int>(loadedDiff.topLine);
+	const int firstColumn = static_cast<int>(loadedDiff.leftColumn);
 	const int endLine = std::min(firstLine + visibleLines, patch.getLineCount());
 	const int endColumn = firstColumn + VISIBLE_COLUMNS;
 
@@ -174,7 +175,7 @@ void App::drawPatch(float top, int visibleLines) const
 			ui::drawCell(cell.character, x, y, CELL_WIDTH * static_cast<float>(cell.width), CODE_SCALE, textColor);
 		}
 	}
-	drawScrollBar(ui::TOP_WIDTH - 3.0f, top, ui::SCREEN_HEIGHT - top, topLine, visibleLines, patch.getLineCount());
+	drawScrollBar(ui::TOP_WIDTH - 3.0f, top, ui::SCREEN_HEIGHT - top, loadedDiff.topLine, visibleLines, patch.getLineCount());
 }
 
 // The diff of the selected file, under a header that says which one it is
@@ -191,7 +192,7 @@ void App::drawPreview() const
 	ui::drawTextCut(file->path, MARGIN_X, 1.0f, ui::BODY, color::TEXT, width, ui::Cut::Start);
 
 	const bool isShown = preview.isLoaded(key.target);
-	const bool isIncomplete = isShown && diff.truncated && patch.getLineCount() > 0;
+	const bool isIncomplete = isShown && loadedDiff.diff.truncated && loadedDiff.patch.getLineCount() > 0;
 	const std::string state = std::string(getStateName(file->status)) + (isIncomplete ? ", incomplete" : "");
 	const float stateWidth = ui::measureText(state, ui::BODY);
 	ui::drawText(state, ui::TOP_WIDTH - MARGIN_X - stateWidth, 17.0f, ui::BODY,
@@ -218,9 +219,9 @@ void App::drawPreview() const
 	// Never what was loaded for another file
 	if (isShown)
 	{
-		if (patch.getLineCount() > 0)
+		if (loadedDiff.patch.getLineCount() > 0)
 			return drawPatch(PREVIEW_Y, PREVIEW_LINES);
-		ui::drawParagraph(getEmptyDiffMessage(diff), 24.0f, 90.0f, ui::BODY, color::MUTED, textWidth, 4);
+		ui::drawParagraph(getEmptyDiffMessage(loadedDiff.diff), 24.0f, 90.0f, ui::BODY, color::MUTED, textWidth, 4);
 		return;
 	}
 	ui::drawText("Loading preview...", 24.0f, 90.0f, ui::BODY, color::MUTED);
@@ -228,8 +229,8 @@ void App::drawPreview() const
 
 void App::drawDiff() const
 {
-	if (patch.getLineCount() == 0)
-		return drawTopMessage("Nothing to show", color::ACCENT, getEmptyDiffMessage(diff));
+	if (loadedDiff.patch.getLineCount() == 0)
+		return drawTopMessage("Nothing to show", color::ACCENT, getEmptyDiffMessage(loadedDiff.diff));
 	drawPatch(0.0f, DIFF_LINES);
 }
 
@@ -238,6 +239,8 @@ void App::drawDiffDetails() const
 	const float width = ui::BOTTOM_WIDTH - 2.0f * MARGIN;
 	drawBar(getRepo().name);
 
+	const FileDiff& diff = loadedDiff.diff;
+	const Patch& patch = loadedDiff.patch;
 	float y = ui::drawParagraph(diff.path, MARGIN, 32.0f, ui::BODY, color::TEXT, width, 3) + 2.0f;
 	if (diff.oldPath)
 		y = ui::drawParagraph("Before: " + *diff.oldPath, MARGIN, y, ui::SMALL, color::MUTED, width, 2) + 2.0f;
@@ -252,8 +255,8 @@ void App::drawDiffDetails() const
 	const int lineCount = patch.getLineCount();
 	if (lineCount > 0)
 	{
-		const int firstLine = static_cast<int>(topLine);
-		const int firstColumn = static_cast<int>(leftColumn);
+		const int firstLine = static_cast<int>(loadedDiff.topLine);
+		const int firstColumn = static_cast<int>(loadedDiff.leftColumn);
 		const int columnCount = patch.getColumnCount();
 		const std::string position = "Lines " + std::to_string(firstLine + 1) + "-"
 			+ std::to_string(std::min(firstLine + DIFF_LINES, lineCount)) + " of " + std::to_string(lineCount)

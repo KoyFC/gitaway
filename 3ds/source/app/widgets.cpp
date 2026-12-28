@@ -122,6 +122,9 @@ constexpr float MIN_TITLE_WIDTH = 40.0f;
 constexpr float BADGE_PADDING = 3.0f;
 constexpr float BADGE_GAP = 4.0f;
 
+// The same space between lines as in the paragraphs
+constexpr float LINE_FACTOR = 30.0f;
+
 std::string getBadgeLabel(const ConventionalCommit& commit)
 {
 	return std::string(commit.type) + (commit.isBreaking ? "!" : "");
@@ -175,4 +178,40 @@ TitleIndent getTitleIndent(std::string_view message, float maxWidth)
 		indent.smallWidth = getTitleBadge(title, ui::SMALL, maxWidth)->width;
 	}
 	return indent;
+}
+
+MessageLayout layoutCommitMessage(std::string_view message, float y, size_t reservedLines)
+{
+	const float height = ui::SCREEN_HEIGHT - y - 4.0f;
+	return layoutMessage(message, MESSAGE_WIDTH,
+		static_cast<size_t>(height / (LINE_FACTOR * ui::BODY)) - reservedLines,
+		static_cast<size_t>(height / (LINE_FACTOR * ui::SMALL)) - reservedLines,
+		[](std::string_view text, bool isSmall) { return ui::measureText(text, isSmall ? ui::SMALL : ui::BODY); },
+		getTitleIndent(message, MESSAGE_WIDTH));
+}
+
+void drawMessageLines(const MessageLayout& layout, std::string_view title, float y, bool isCut)
+{
+	ui::drawRect(24.0f, y - 4.0f, MESSAGE_WIDTH, 1.0f, color::BAR);
+
+	const float scale = layout.isSmall ? ui::SMALL : ui::BODY;
+	const std::optional<TitleBadge> badge = getTitleIndent(title, MESSAGE_WIDTH).skip == 0 ? std::nullopt
+		: getTitleBadge(getMessageTitle(title), scale, MESSAGE_WIDTH);
+	for (const MessageLine& line : layout.lines)
+	{
+		float x = 24.0f;
+		if (badge && &line == layout.lines.data())
+			x = drawTitleBadge(*badge, x, y, scale);
+		ui::drawText(line.text, x, y, scale, line.isTitle ? color::ACCENT : color::TEXT);
+		y += LINE_FACTOR * scale;
+	}
+	if (isCut)
+		ui::drawText("The end of the message is not shown", 24.0f, y, scale, color::WARNING);
+}
+
+void drawFileRow(const ChangedFile& file, float x, float y)
+{
+	const float stateX = ui::BOTTOM_WIDTH - 28.0f;
+	ui::drawTextCut(file.path, x, y + 4.0f, ui::BODY, color::TEXT, stateX - MARGIN - x, ui::Cut::Start);
+	ui::drawText(getStateLetter(file.status), stateX, y + 4.0f, ui::BODY, getStateColor(file.status));
 }

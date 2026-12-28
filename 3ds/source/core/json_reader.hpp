@@ -36,6 +36,8 @@ public:
 
 	// true if there were no errors and nothing is left
 	bool finish();
+	// Also for what is valid JSON, but not what was expected
+	void fail() { failed = true; }
 
 private:
 	static constexpr int MAX_DEPTH = 16;
@@ -48,7 +50,6 @@ private:
 	void skipNumber();
 	bool readHex4(uint32_t& out);
 	void readEscape(std::string& out);
-	void fail() { failed = true; }
 
 	const char* p;
 	const char* end;

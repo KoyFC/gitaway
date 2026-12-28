@@ -18,10 +18,6 @@ constexpr size_t OPERATION_BYTES = 16;
 
 // Where the message goes in the review, on the top screen
 constexpr float MESSAGE_Y = 52.0f;
-constexpr float MESSAGE_WIDTH = ui::TOP_WIDTH - 48.0f;
-constexpr float MESSAGE_HEIGHT = ui::SCREEN_HEIGHT - MESSAGE_Y - 4.0f;
-// The same space between lines as in the paragraphs
-constexpr float LINE_FACTOR = 30.0f;
 
 std::string getCommitText(size_t files, const std::string& branch)
 {
@@ -57,11 +53,7 @@ void App::openReview()
 		needsKeyboard = true;
 		return;
 	}
-	review = layoutMessage(getDraft(), MESSAGE_WIDTH,
-		static_cast<size_t>(MESSAGE_HEIGHT / (LINE_FACTOR * ui::BODY)),
-		static_cast<size_t>(MESSAGE_HEIGHT / (LINE_FACTOR * ui::SMALL)),
-		[](std::string_view text, bool isSmall) { return ui::measureText(text, isSmall ? ui::SMALL : ui::BODY); },
-		getTitleIndent(getDraft(), MESSAGE_WIDTH));
+	review = layoutCommitMessage(getDraft(), MESSAGE_Y, 0);
 	state = State::Ready;
 	gate.lock();
 }
@@ -238,24 +230,8 @@ void App::drawReview() const
 	ui::drawTextCut(pending.repoName, 24.0f, 12.0f, ui::BODY, color::MUTED, MESSAGE_WIDTH, ui::Cut::Start);
 	ui::drawTextCut(getCommitText(pending.versions.size(), pending.branch), 24.0f, 30.0f, ui::BODY, color::ACCENT,
 		MESSAGE_WIDTH);
-	ui::drawRect(24.0f, MESSAGE_Y - 4.0f, MESSAGE_WIDTH, 1.0f, color::BAR);
-
-	const float scale = review.isSmall ? ui::SMALL : ui::BODY;
-	float y = MESSAGE_Y;
 	// As it will look in the history. What is sent is the draft, as written.
-	const std::string& draft = getDraft();
-	const std::optional<TitleBadge> badge = getTitleIndent(draft, MESSAGE_WIDTH).skip == 0 ? std::nullopt
-		: getTitleBadge(getMessageTitle(draft), scale, MESSAGE_WIDTH);
-	for (const MessageLine& line : review.lines)
-	{
-		float x = 24.0f;
-		if (badge && &line == review.lines.data())
-			x = drawTitleBadge(*badge, x, y, scale);
-		ui::drawText(line.text, x, y, scale, line.isTitle ? color::ACCENT : color::TEXT);
-		y += LINE_FACTOR * scale;
-	}
-	if (review.isCut)
-		ui::drawText("The end of the message is not shown", 24.0f, y, scale, color::WARNING);
+	drawMessageLines(review, getDraft(), MESSAGE_Y, review.isCut);
 }
 
 void App::drawCommitTop() const

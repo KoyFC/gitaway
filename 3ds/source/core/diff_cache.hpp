@@ -13,13 +13,19 @@
 // A diff with everything that is needed to show it again as it was
 struct LoadedDiff
 {
+	// Replaces what is shown, but not the place
+	void setContent(FileDiff newDiff, const std::string& newEtag);
+
+	// These two are only right in the cache: for the one on screen, PreviewPlan has them
 	PreviewKey key;
 	// The version that the server answered
 	std::string answeredVersion;
+	// Not the one of the list
 	std::string etag;
 	// Without its patch, which is below
 	FileDiff diff;
 	Patch patch;
+	// With decimals, so that the circle pad can move slowly
 	float topLine = 0.0f;
 	float leftColumn = 0.0f;
 };

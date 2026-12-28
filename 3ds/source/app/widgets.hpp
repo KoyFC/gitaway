@@ -14,6 +14,8 @@
 
 constexpr float MARGIN = 10.0f;
 constexpr float FOOTER_Y = 218.0f;
+// Of a commit message, on the top screen
+constexpr float MESSAGE_WIDTH = ui::TOP_WIDTH - 48.0f;
 
 void drawBar(std::string_view title, std::string_view note = {});
 // In place of the bar. changesNote is how many files have changes, if it is known.
@@ -41,6 +43,12 @@ std::optional<TitleBadge> getTitleBadge(std::string_view title, float scale, flo
 float drawTitleBadge(const TitleBadge& badge, float x, float y, float scale);
 // The room for the badge of a message of MESSAGE_WIDTH, in both sizes
 TitleIndent getTitleIndent(std::string_view message, float maxWidth);
+// For the room below y, leaving reservedLines free
+MessageLayout layoutCommitMessage(std::string_view message, float y, size_t reservedLines);
+// Under a divider. title is the start of what was laid out, for its badge.
+void drawMessageLines(const MessageLayout& layout, std::string_view title, float y, bool isCut);
+// A changed file of a list, with the letter of its state at the right
+void drawFileRow(const ChangedFile& file, float x, float y);
 u32 getStateColor(FileState state);
 // Draws the selection and the scroll bar. drawRow gets the index and the y of each row.
 template <typename DrawRow>

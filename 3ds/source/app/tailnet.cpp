@@ -1,5 +1,6 @@
 #include "tailnet.hpp"
 
+#include "clock.hpp"
 #include "dns_query.hpp"
 #include "root_certificates.hpp"
 
@@ -27,11 +28,6 @@ constexpr s64 DNS_WAIT_NS = 2'000'000;
 constexpr size_t DNS_TABLE_BYTES = 336;
 
 std::atomic<bool> isCancelled = false;
-
-uint64_t getTimeMs()
-{
-	return svcGetSystemTick() / static_cast<uint64_t>(CPU_TICKS_PER_MSEC);
-}
 
 // The DNS servers that the console got from the Wi-Fi. Empty in the emulator.
 std::vector<sockaddr_in> getDnsServers()

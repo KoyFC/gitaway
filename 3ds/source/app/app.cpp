@@ -1,5 +1,7 @@
 #include "app.hpp"
 
+#include "clock.hpp"
+#include "error_messages.hpp"
 #include "ui.hpp"
 #include "widgets.hpp"
 
@@ -7,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 
 namespace {
 
@@ -25,117 +28,6 @@ constexpr uint64_t REFRESH_DURATION_FACTOR = 4;
 constexpr uint64_t MAX_REFRESH_INTERVAL_MS = 60'000;
 // Without Wi-Fi nothing is sent, and it comes back soon after opening the lid
 constexpr uint64_t WIFI_RETRY_MS = 2'000;
-
-uint64_t getTimeMs()
-{
-	// Unlike the clock of the console, it can't be changed
-	return svcGetSystemTick() / static_cast<uint64_t>(CPU_TICKS_PER_MSEC);
-}
-
-const char* getHttpErrorMessage(HttpError error)
-{
-	switch (error)
-	{
-	case HttpError::Timeout:
-		return "The PC was reached, but the response did not arrive in time. Try again in a moment.";
-	case HttpError::ConnectionLost:
-		return "The PC was reached, but the connection was closed. Check that the gitaway server is running.";
-	case HttpError::ResponseTooLarge:
-		return "The response is too large for this app (more than 512 KiB).";
-	case HttpError::OutOfMemory:
-		return "There is not enough memory for the response.";
-	default:
-		return "The response is not from a gitaway server. Check the port in config.txt.";
-	}
-}
-
-const char* getLanErrorMessage(RequestError error)
-{
-	switch (error)
-	{
-	case RequestError::PcTimeout:
-		return "The PC does not answer. Check that it is on, not sleeping, and in the same Wi-Fi.";
-	case RequestError::PcRefused:
-		return "Can't connect to the PC. Check that the server is running and that its firewall allows the port.";
-	case RequestError::LanRejected:
-		return "What answered could not show that it has this key, so nothing was sent to it. Pair again with Y "
-			"in the list of computers, or check \"key\" in config.txt.";
-	default:
-		return nullptr;
-	}
-}
-
-const char* getConnectionErrorMessage(RequestError error, bool isTailscale)
-{
-	switch (error)
-	{
-	case RequestError::NoWifi:
-		return "There is no Wi-Fi connection. Turn it on, or check it in System Settings.";
-	case RequestError::TailscaleUnreachable:
-		return "Can't reach Tailscale. Check that this Wi-Fi has Internet access, and that it does not need a "
-			"web page to log in.";
-	case RequestError::TailscaleNotJoined:
-		return "This console is not in your Tailscale network, or it was removed. Add \"tailscale_key\" to "
-			"config.txt, as the README explains.";
-	case RequestError::PcNotFound:
-		return "The PC is not in your Tailscale network, or its rules don't let this console reach it. Check "
-			"\"server\" in config.txt.";
-	case RequestError::PcTimeout:
-		return isTailscale ? "The PC does not answer. Check that it is on, not sleeping, and connected to Tailscale."
-			: "The PC does not answer. Check that it is on and in the same Wi-Fi, and that its firewall allows the port.";
-	case RequestError::PcRefused:
-		return isTailscale ? "The PC is on, but it did not accept the connection. Check \"tailscale serve\" on the PC, "
-				"and the port in config.txt."
-			: "Can't connect to the PC. Check that the server is running on its Wi-Fi address, and \"server\" in "
-				"config.txt.";
-	default:
-		return "The console could not start the network. Close the app and open it again.";
-	}
-}
-
-std::string getStatusMessage(int status, const std::string& serverMessage, bool isDiff, bool isHistory = false)
-{
-	// There are several things that can be missing, and the server says which one
-	if (isHistory && status == 404 && !serverMessage.empty())
-		return serverMessage + ".";
-
-	switch (status)
-	{
-	// The server explains why it refuses
-	case 403:
-	case 409:
-		if (!serverMessage.empty())
-			return serverMessage;
-		break;
-	case 401:
-		return "The server rejected the key. Pair again with Y in the list of computers, or check \"key\" in "
-			"config.txt.";
-	case 404:
-		return isDiff ? "The file has no changes any more. Go back to the list."
-			: "The repo was not found. Go back and reload the list.";
-	case 504:
-		return "Git took too long on the PC. Try again in a moment.";
-	default:
-		break;
-	}
-	return "The server answered with error " + std::to_string(status)
-		+ (serverMessage.empty() ? "." : ": " + serverMessage);
-}
-
-// Why a file can't be checked. The status only has the code.
-const char* getBlockedText(const std::string& code)
-{
-	if (code == "conflicts")
-		return "It has merge conflicts. Solve them on the PC first.";
-	if (code == "not-supported")
-		return "The console can't commit this kind of change, such as a repo inside this one or a name that is not "
-			"UTF-8. Commit it on the PC.";
-	if (code == "only-copy")
-		return "Git keeps the only copy of this file, which is not on the disk. Restore it on the PC first.";
-	if (code == "filtered-file")
-		return "It uses a git filter, as Git LFS does. Commit it on the PC.";
-	return "It can't be committed from the console. Commit it on the PC.";
-}
 
 } // namespace
 
@@ -385,14 +277,11 @@ void App::finishPreview()
 		if (!preview.isLoaded(key.target))
 		{
 			stashDiff();
-			topLine = 0.0f;
-			leftColumn = 0.0f;
+			loadedDiff.topLine = 0.0f;
+			loadedDiff.leftColumn = 0.0f;
 		}
-		diff = std::move(newDiff);
-		patch.set(std::move(diff.patch).value_or(""));
-		diff.patch.reset();
-		previewEtag = request.getEtag();
-		preview.store(key, diff.version);
+		loadedDiff.setContent(std::move(newDiff), request.getEtag());
+		preview.store(key, loadedDiff.diff.version);
 		scrollDiff(0.0f, 0.0f, PREVIEW_LINES);
 	}
 	else if (preview.hasFailed(key.target))
@@ -416,10 +305,7 @@ void App::finishPreview()
 		LoadedDiff loaded;
 		loaded.key = asked;
 		loaded.answeredVersion = newDiff.version;
-		loaded.etag = request.getEtag();
-		loaded.patch.set(std::move(newDiff.patch).value_or(""));
-		newDiff.patch.reset();
-		loaded.diff = std::move(newDiff);
+		loaded.setContent(std::move(newDiff), request.getEtag());
 		// The same file keeps its place
 		if (const std::optional<LoadedDiff> old = diffCache.take(asked.target))
 		{
@@ -435,14 +321,11 @@ void App::stashDiff()
 {
 	if (preview.getLoaded().target.empty())
 		return;
-	diffCache.put({preview.getLoaded(), preview.getAnsweredVersion(), std::move(previewEtag), std::move(diff),
-		std::move(patch), topLine, leftColumn});
+	loadedDiff.key = preview.getLoaded();
+	loadedDiff.answeredVersion = preview.getAnsweredVersion();
+	// Not only moved, which would keep its place and its width
+	diffCache.put(std::exchange(loadedDiff, {}));
 	preview.reset();
-	previewEtag.clear();
-	diff = {};
-	patch.clear();
-	topLine = 0.0f;
-	leftColumn = 0.0f;
 }
 
 // It can be of an older version of the file, which is then asked for again
@@ -455,12 +338,8 @@ void App::restoreDiff()
 	if (!kept)
 		return;
 	stashDiff();
-	diff = std::move(kept->diff);
-	patch = std::move(kept->patch);
-	previewEtag = std::move(kept->etag);
-	topLine = kept->topLine;
-	leftColumn = kept->leftColumn;
-	preview.store(kept->key, kept->answeredVersion);
+	loadedDiff = std::move(*kept);
+	preview.store(loadedDiff.key, loadedDiff.answeredVersion);
 	scrollDiff(0.0f, 0.0f, PREVIEW_LINES);
 }
 
@@ -537,12 +416,9 @@ bool App::parseResponse()
 		FileDiff newDiff;
 		if (!parseFileDiff(body, newDiff))
 			return false;
-		diff = std::move(newDiff);
-		patch.set(std::move(diff.patch).value_or(""));
-		diff.patch.reset();
 		// It is also the preview when the list comes back
-		previewEtag = request.getEtag();
-		preview.store(getPreviewKey(), diff.version);
+		loadedDiff.setContent(std::move(newDiff), request.getEtag());
+		preview.store(getPreviewKey(), loadedDiff.diff.version);
 		scrollDiff(0.0f, 0.0f, DIFF_LINES);
 		break;
 	}
@@ -642,13 +518,7 @@ void App::goBack()
 	}
 
 	// The previous screen still has its content
-	stopScreenRequest();
-	hasRefreshFailed = false;
-	refreshFailures = 0;
-	etag.clear();
-	// It could have changed while it was not on screen
-	nextRefreshTime = 0;
-	state = State::Ready;
+	leaveScreen();
 	switch (screen)
 	{
 	case Screen::Diff:
@@ -674,6 +544,17 @@ void App::goBack()
 	case Screen::Pair:
 		break;
 	}
+}
+
+void App::leaveScreen()
+{
+	stopScreenRequest();
+	hasRefreshFailed = false;
+	refreshFailures = 0;
+	etag.clear();
+	// What is shown next could have changed while it was not on screen
+	nextRefreshTime = 0;
+	state = State::Ready;
 }
 
 void App::updateList(ListView& list, const Input& input)
@@ -815,7 +696,7 @@ void App::openDiff()
 		return;
 	}
 
-	etag = previewEtag;
+	etag = loadedDiff.etag;
 	scrollDiff(0.0f, 0.0f, DIFF_LINES);
 	// A newer one on its way refreshes this one
 	if (isLoading)
@@ -973,15 +854,13 @@ void App::drawFileList() const
 
 	drawList(fileView, LIST_Y + (hasHeader ? ROW_HEIGHT : 0.0f), [this, &selection](size_t index, float y) {
 		const ChangedFile& file = repoStatus.files[index];
-		const float stateX = ui::BOTTOM_WIDTH - 28.0f;
 		float x = MARGIN;
 		if (hasBoxes())
 		{
 			drawBox(y, selection.isChecked(file) ? Mark::All : Mark::None, file.blocked.has_value());
 			x = BOX_HIT_WIDTH + 2.0f;
 		}
-		ui::drawTextCut(file.path, x, y + 4.0f, ui::BODY, color::TEXT, stateX - MARGIN - x, ui::Cut::Start);
-		ui::drawText(getStateLetter(file.status), stateX, y + 4.0f, ui::BODY, getStateColor(file.status));
+		drawFileRow(file, x, y);
 	});
 
 	if (hasRefreshFailed)

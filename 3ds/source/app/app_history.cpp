@@ -11,10 +11,6 @@ namespace color = ui::color;
 
 // Where the message of a commit goes, on the top screen
 constexpr float MESSAGE_Y = 48.0f;
-constexpr float MESSAGE_WIDTH = ui::TOP_WIDTH - 48.0f;
-constexpr float MESSAGE_HEIGHT = ui::SCREEN_HEIGHT - MESSAGE_Y - 4.0f;
-// The same space between lines as in the paragraphs
-constexpr float LINE_FACTOR = 30.0f;
 
 } // namespace
 
@@ -39,14 +35,9 @@ void App::showTab(Tab tab)
 	if (target == screen)
 		return;
 
-	stopScreenRequest();
-	hasRefreshFailed = false;
-	refreshFailures = 0;
-	etag.clear();
-	nextRefreshTime = 0;
+	leaveScreen();
 	moreError.clear();
 	screen = target;
-	state = State::Ready;
 
 	// The history doesn't refresh by itself, but the list of changes tells when it moved
 	const bool isLoaded = screen == Screen::Files ? hasStatus : hasHistory && historySnapshot == repoStatus.snapshot;
@@ -86,11 +77,7 @@ void App::layoutDetails()
 {
 	const std::string message = details.body.empty() ? details.info.summary : details.info.summary + "\n\n" + details.body;
 	// One line less, to say that the end is missing
-	detailsMessage = layoutMessage(message, MESSAGE_WIDTH,
-		static_cast<size_t>(MESSAGE_HEIGHT / (LINE_FACTOR * ui::BODY)) - 1,
-		static_cast<size_t>(MESSAGE_HEIGHT / (LINE_FACTOR * ui::SMALL)) - 1,
-		[](std::string_view text, bool isSmall) { return ui::measureText(text, isSmall ? ui::SMALL : ui::BODY); },
-		getTitleIndent(message, MESSAGE_WIDTH));
+	detailsMessage = layoutCommitMessage(message, MESSAGE_Y, 1);
 }
 
 void App::drawHistoryDetails() const
@@ -144,23 +131,8 @@ void App::drawCommitMessage() const
 	const CommitInfo& commit = details.info;
 	ui::drawText(commit.shortHash + "   " + commit.date, 24.0f, 8.0f, ui::BODY, color::ACCENT);
 	ui::drawTextCut(commit.author, 24.0f, 25.0f, ui::BODY, color::MUTED, MESSAGE_WIDTH);
-	ui::drawRect(24.0f, MESSAGE_Y - 4.0f, MESSAGE_WIDTH, 1.0f, color::BAR);
-
-	const float scale = detailsMessage.isSmall ? ui::SMALL : ui::BODY;
-	float y = MESSAGE_Y;
-	// Of the same title that was laid out
-	const std::optional<TitleBadge> badge = getTitleIndent(commit.summary, MESSAGE_WIDTH).skip == 0 ? std::nullopt
-		: getTitleBadge(getMessageTitle(commit.summary), scale, MESSAGE_WIDTH);
-	for (const MessageLine& line : detailsMessage.lines)
-	{
-		float x = 24.0f;
-		if (badge && &line == detailsMessage.lines.data())
-			x = drawTitleBadge(*badge, x, y, scale);
-		ui::drawText(line.text, x, y, scale, line.isTitle ? color::ACCENT : color::TEXT);
-		y += LINE_FACTOR * scale;
-	}
-	if (detailsMessage.isCut || details.isMessageCut)
-		ui::drawText("The end of the message is not shown", 24.0f, y, scale, color::WARNING);
+	// The badge is of the same title that was laid out
+	drawMessageLines(detailsMessage, commit.summary, MESSAGE_Y, detailsMessage.isCut || details.isMessageCut);
 }
 
 void App::drawCommitFiles() const
@@ -178,10 +150,7 @@ void App::drawCommitFiles() const
 			ui::drawText("Message", MARGIN, y + 4.0f, ui::BODY, color::ACCENT);
 			return;
 		}
-		const ChangedFile& file = details.files[*index];
-		const float stateX = ui::BOTTOM_WIDTH - 28.0f;
-		ui::drawTextCut(file.path, MARGIN, y + 4.0f, ui::BODY, color::TEXT, stateX - 2.0f * MARGIN, ui::Cut::Start);
-		ui::drawText(getStateLetter(file.status), stateX, y + 4.0f, ui::BODY, getStateColor(file.status));
+		drawFileRow(details.files[*index], MARGIN, y);
 	});
 	if (getFileIndex(detailsView.selected, details.files.size()))
 		drawFooterText("A Open   B Back   X Reload   Pad Scroll");

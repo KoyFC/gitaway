@@ -9,7 +9,6 @@
 #include "list_view.hpp"
 #include "message_layout.hpp"
 #include "pair_flow.hpp"
-#include "patch.hpp"
 #include "preview.hpp"
 #include "release_gate.hpp"
 #include "request_worker.hpp"
@@ -86,16 +85,10 @@ struct ComputerData
 	MessageLayout detailsMessage;
 
 	// Of one file: the one in full screen, or the preview over its list
-	FileDiff diff;
-	Patch patch;
+	LoadedDiff loadedDiff;
 	PreviewPlan preview;
-	// Not the one of the list
-	std::string previewEtag;
 	std::string previewError;
 	DiffCache diffCache;
-	// With decimals, so that the circle pad can move slowly
-	float topLine = 0.0f;
-	float leftColumn = 0.0f;
 
 	PendingCommit pending;
 	MessageLayout review;
@@ -196,6 +189,8 @@ private:
 	std::string getRefusalMessage() const;
 
 	void goBack();
+	// Before showing another screen that may already have its content
+	void leaveScreen();
 	void updateList(ListView& list, const Input& input);
 	void openSelected();
 	void updateFileList(const Input& input);

@@ -1,5 +1,6 @@
 #include "request_worker.hpp"
 
+#include "clock.hpp"
 #include "network.hpp"
 #include "pairing.hpp"
 
@@ -21,11 +22,18 @@ constexpr int MAX_FAILURES = 2;
 // As long as "npm run pair" waits
 constexpr uint64_t PAIRING_SEARCH_MS = 180'000;
 
-uint64_t getTimeMs()
+// Holds the lock until the end of the block
+class LockGuard
 {
-	// Unlike the clock of the console, it can't be changed. It stops while it sleeps.
-	return svcGetSystemTick() / static_cast<uint64_t>(CPU_TICKS_PER_MSEC);
-}
+public:
+	explicit LockGuard(LightLock& lock) : lock(lock) { LightLock_Lock(&lock); }
+	LockGuard(const LockGuard&) = delete;
+	LockGuard& operator=(const LockGuard&) = delete;
+	~LockGuard() { LightLock_Unlock(&lock); }
+
+private:
+	LightLock& lock;
+};
 
 RequestError toRequestError(Tailnet::Error error)
 {
@@ -122,32 +130,26 @@ void RequestWorker::startPairing()
 
 PairingStatus RequestWorker::getPairing()
 {
-	LightLock_Lock(&lock);
-	PairingStatus result = pairingStatus;
-	LightLock_Unlock(&lock);
-	return result;
+	const LockGuard guard(lock);
+	return pairingStatus;
 }
 
 std::string RequestWorker::getPairingKey()
 {
-	LightLock_Lock(&lock);
-	std::string result = pairingKey;
-	LightLock_Unlock(&lock);
-	return result;
+	const LockGuard guard(lock);
+	return pairingKey;
 }
 
 void RequestWorker::tryNextPc()
 {
-	LightLock_Lock(&lock);
+	const LockGuard guard(lock);
 	isNextPcWanted = true;
-	LightLock_Unlock(&lock);
 }
 
 void RequestWorker::finishPairing()
 {
-	LightLock_Lock(&lock);
+	const LockGuard guard(lock);
 	isFinishWanted = true;
-	LightLock_Unlock(&lock);
 }
 
 void RequestWorker::forgetPairing()
@@ -162,15 +164,13 @@ void RequestWorker::forgetPairing()
 
 SearchState RequestWorker::getSearch()
 {
-	LightLock_Lock(&lock);
-	SearchState result = searchState;
-	LightLock_Unlock(&lock);
-	return result;
+	const LockGuard guard(lock);
+	return searchState;
 }
 
 void RequestWorker::replaceJob(Job job)
 {
-	LightLock_Lock(&lock);
+	const LockGuard guard(lock);
 	const bool isSearch = job.kind == Job::Kind::Search;
 	const bool isPairing = job.kind == Job::Kind::Pairing;
 	forgetPairing();
@@ -197,44 +197,37 @@ void RequestWorker::replaceJob(Job job)
 			pairingStatus.failure = PairingStatus::Failure::Console;
 		}
 	}
-	LightLock_Unlock(&lock);
 }
 
 void RequestWorker::cancel()
 {
-	LightLock_Lock(&lock);
+	const LockGuard guard(lock);
 	nextJob = {};
 	hasNextJob = false;
 	forgetPairing();
 	isCancelled = true;
 	isDone = false;
-	LightLock_Unlock(&lock);
 }
 
 bool RequestWorker::isFinished()
 {
-	LightLock_Lock(&lock);
-	const bool result = isDone;
-	LightLock_Unlock(&lock);
-	return result;
+	const LockGuard guard(lock);
+	return isDone;
 }
 
 bool RequestWorker::wasSent()
 {
-	LightLock_Lock(&lock);
-	const bool result = isSent;
-	LightLock_Unlock(&lock);
-	return result;
+	const LockGuard guard(lock);
+	return isSent;
 }
 
 // Checked and marked at once, so that nothing is sent after cancel() said it was not
 bool RequestWorker::markSending()
 {
-	LightLock_Lock(&lock);
+	const LockGuard guard(lock);
 	const bool canSend = !isCancelled;
 	if (canSend)
 		isSent = true;
-	LightLock_Unlock(&lock);
 	return canSend;
 }
 
@@ -244,16 +237,18 @@ void RequestWorker::run()
 	while (!isExiting)
 	{
 		Job job;
-		LightLock_Lock(&lock);
-		const bool hasJob = hasNextJob;
-		if (hasJob)
+		bool hasJob;
 		{
-			job = std::move(nextJob);
-			nextJob = {};
-			hasNextJob = false;
-			isCancelled = isExiting.load();
+			const LockGuard guard(lock);
+			hasJob = hasNextJob;
+			if (hasJob)
+			{
+				job = std::move(nextJob);
+				nextJob = {};
+				hasNextJob = false;
+				isCancelled = isExiting.load();
+			}
 		}
-		LightLock_Unlock(&lock);
 
 		if (!hasJob)
 		{
@@ -272,11 +267,10 @@ void RequestWorker::run()
 			continue;
 		}
 		runJob(job);
-		LightLock_Lock(&lock);
+		const LockGuard guard(lock);
 		// If not, nobody is waiting for it any more
 		if (!isCancelled)
 			isDone = true;
-		LightLock_Unlock(&lock);
 	}
 	request.reset();
 	disconnectAll();
@@ -324,10 +318,9 @@ void RequestWorker::runSearch(const std::vector<std::string>& keys)
 void RequestWorker::publishSearch(const std::vector<std::vector<Endpoint>>& found, RequestError result,
 	bool isFinished)
 {
-	LightLock_Lock(&lock);
+	const LockGuard guard(lock);
 	if (!isCancelled)
 		searchState = {found, isFinished, result};
-	LightLock_Unlock(&lock);
 }
 
 // The search and the session use PSA, so they only live here
@@ -467,7 +460,7 @@ void RequestWorker::runPairing()
 // Unless it has been replaced
 void RequestWorker::publishPairing(const PairingStatus& status, const std::string& key)
 {
-	LightLock_Lock(&lock);
+	const LockGuard guard(lock);
 	if (!isCancelled)
 	{
 		pairingStatus = status;
@@ -480,7 +473,6 @@ void RequestWorker::publishPairing(const PairingStatus& status, const std::strin
 			pairingKey.clear();
 		}
 	}
-	LightLock_Unlock(&lock);
 }
 
 void RequestWorker::failPairing(PairingStatus status, PairingStatus::Failure failure)
@@ -493,11 +485,10 @@ void RequestWorker::failPairing(PairingStatus status, PairingStatus::Failure fai
 
 bool RequestWorker::takeCommand(bool& command)
 {
-	LightLock_Lock(&lock);
+	const LockGuard guard(lock);
 	const bool result = command && !isCancelled;
 	if (result)
 		command = false;
-	LightLock_Unlock(&lock);
 	return result;
 }
 

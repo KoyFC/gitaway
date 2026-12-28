@@ -3,6 +3,14 @@
 #include <algorithm>
 #include <utility>
 
+void LoadedDiff::setContent(FileDiff newDiff, const std::string& newEtag)
+{
+	patch.set(std::move(newDiff.patch).value_or(""));
+	newDiff.patch.reset();
+	diff = std::move(newDiff);
+	etag = newEtag;
+}
+
 void DiffCache::put(LoadedDiff loaded)
 {
 	take(loaded.key.target);
