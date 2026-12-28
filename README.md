@@ -41,7 +41,7 @@ Not built yet. The idea is to install the server once and set it up without edit
    - The devices, with a switch to let each one commit, and another to revoke it.
    - The folders, and in which repos each device can commit.
    - The access from the local network, and the last commits made from a device.
-3. **Pairing with a PIN:** the client shows it and it is typed in the web page, instead of copying keys to the SD card.
+3. **Pairing with a PIN:** it already works from the terminal, with [`npm run pair`](#pairing-at-home). The page would reuse it, so that the PIN is typed there.
 4. **Maybe later:** a tray icon to see if it is running and open the page, and a package that does not need Node installed.
 
 The web page can give write permission, so only the PC itself can open it. A computer without a screen needs another safe way in, still to be decided. A full native interface is not planned, as it would repeat the web page.
@@ -66,12 +66,13 @@ npm ci         # install dependencies
 npm run dev    # run with auto-restart
 npm test       # type-check and run the tests
 npm run check  # type-check only
-npm run device:add -- <name>  # create the key of a device
+npm run pair   # add a console with the PIN that it shows
+npm run device:add -- <name>  # or create a key to copy by hand
 npm run build  # compile to dist/
 npm start      # run the compiled code
 ```
 
-The server needs a config file to start: see [Configuration](#configuration).
+The server needs a config file to start: `npm run pair` writes it, or see [Configuration](#configuration).
 
 3DS client, from `3ds/`:
 
@@ -81,9 +82,44 @@ make test   # test on the PC the code that does not need a console (uses g++)
 make clean  # remove build output
 ```
 
+## Pairing at home
+
+The console and the PC agree on a key with a 6-digit PIN. No file has to be made or edited by hand, on the SD card or on the PC. Both have to be in the same network.
+
+1. Build the app with `make` in `3ds/`, copy `3ds/gitaway.3dsx` to `/3ds/gitaway.3dsx` on the SD card, and open gitaway from the Homebrew Launcher.
+2. On the PC, from `server/`:
+
+   ```bash
+   npm ci
+   npm run pair
+   ```
+
+3. Answer what it asks. Some questions only appear when they are needed:
+   - **Folder with your repos:** if the config has none.
+   - **Which network card:** the one in the network of the console. It is asked if there are several, and then you confirm it. This turns [the local network](#local-network) on, and it is not asked again.
+   - **Name of the console:** `3ds` by default.
+   - **Let it commit in every repo?** Read [Letting a device commit](#letting-a-device-commit) before saying yes.
+4. It prints the commands that open [the firewall](#firewall). Run them in another terminal if it blocks the console, and leave `npm run pair` waiting. **From here there are 3 minutes** to type the right PIN.
+5. In **Computers**, press Y. The console finds the PC and shows a PIN.
+6. Type the PIN on the PC. 3 wrong ones end it.
+7. When the PC says that the PIN is right, press A on the console, within 2 minutes. **Only then.** The console saves the key in `/3ds/gitaway/config.txt`, and the PC in `config.json`.
+8. The server is another command. If it is not running, start it from `server/`:
+
+   ```bash
+   npm run dev
+   ```
+
+   Then, on the console, leave the pairing screen and press X if the PC does not show.
+
+If `npm run pair` ends before that, nothing was saved on the PC: run it again.
+
+`npm run pair` and the server can run at the same time. A running server applies the new console on its own, unless the folders were added while it ran: then restart it.
+
+Pairing again replaces the key when both sides agree: give the console the same name on the PC and answer yes to replacing it, and press A to replace it on the console. The console replaces the computer that has the name of the PC, the one that its pairing screens show. If it has that PC under another name, pairing adds a second one: move its `server` line, if any, to the new one, and delete the old one.
+
 ## Configuration
 
-The config is in `~/.config/gitaway/config.json`, outside the repo so that it cannot be committed. Set `GITAWAY_CONFIG` to use another path.
+The config is in `~/.config/gitaway/config.json`, outside the repo so that it cannot be committed. Set `GITAWAY_CONFIG` to use another path. [`npm run pair`](#pairing-at-home) writes it. You can also do it by hand, and copy the key to the console yourself, as [Tailscale without pairing](#on-the-sd-card) needs:
 
 1. From `server/`, create the key of your device. This also creates the file:
 
@@ -104,7 +140,7 @@ The config is in `~/.config/gitaway/config.json`, outside the repo so that it ca
 
 3. Start the server with `npm run dev`, or with `npm run build` and `npm start`.
 
-If `npm run dev` fails with `Config file not found`, create the file by hand with a folder in `roots`:
+If `npm run dev` fails with `Config file not found`, run `npm run pair`. To do without it, create the file by hand with a folder in `roots`:
 
 ```bash
 mkdir -p ~/.config/gitaway
@@ -112,7 +148,9 @@ echo '{ "roots": ["/home/you/projects"], "devices": [] }' > ~/.config/gitaway/co
 chmod 600 ~/.config/gitaway/config.json
 ```
 
-Restart the server after any change to the file. To revoke a key, delete its device from `devices` and restart.
+A running server applies a change to `devices` or `lan` on its own, within about a second. A change to `roots` needs a restart. To revoke a key, delete its device from `devices`: its next request is refused.
+
+If the file is not valid, or it is deleted, the server says so and keeps the previous one. **Deleting the file revokes nothing.**
 
 Repos are searched up to 4 levels below each root, including the ones inside other repos. Symbolic links and `node_modules` are skipped.
 
@@ -120,13 +158,13 @@ The server listens on `127.0.0.1:8420`, so only the PC itself can reach it, unle
 
 ### Letting a device commit
 
-A new device can only read. To let it commit, add `"write": true` to it and restart the server:
+A new device can only read. To let it commit, say yes when `npm run pair` asks, or add `"write": true` to it:
 
 ```json
 { "name": "3ds", "keyHash": "...", "write": true }
 ```
 
-It applies to **every repo under `roots`**. To take it back, delete `"write": true` (or set it to `false`) and restart. Read [If you lose the console](#if-you-lose-the-console) before turning it on.
+It applies to **every repo under `roots`**. To take it back, delete `"write": true` (or set it to `false`). Neither needs a restart. Read [If you lose the console](#if-you-lose-the-console) before turning it on.
 
 ## Using the 3DS client
 
@@ -151,7 +189,7 @@ You need a 3DS that can run homebrew. The console joins your Tailscale network a
 
 ### On the PC
 
-1. Follow [Configuration](#configuration) to create a key for the 3DS and choose your folders.
+1. [Pair the console](#pairing-at-home), or follow [Configuration](#configuration) to create a key for it and choose your folders.
 2. Start the server from `server/`, with `npm run dev` or `npm start`.
 3. Let Tailscale pass its connections to the server. This is kept after restarting the PC:
 
@@ -166,21 +204,24 @@ The PC has to be on and not sleeping. Don't use `tailscale funnel`, which would 
 ### On the SD card
 
 1. Copy `3ds/gitaway.3dsx` to `/3ds/gitaway.3dsx`.
-2. Create the folder `/3ds/gitaway/` and in it `config.txt`, with the Tailscale address of the PC and the two keys:
+2. Pairing does not set up Tailscale. After [pairing](#pairing-at-home), open `/3ds/gitaway/config.txt`, add `tailscale_key` at the top, and `server`, with the Tailscale address of the PC, to the block of that PC:
 
    ```ini
+   tailscale_key=<auth key>
+   computer=Desktop
+   key=<device key, already there>
    # The port is optional: 8420 by default
    server=100.64.0.1:8420
-   key=<device key>
-   tailscale_key=<auth key>
    ```
+
+   To do it without pairing, create the folder `/3ds/gitaway/` and in it that file, with the key that `device:add` shows.
 
    `server` must be an IPv4 address, not a name. The app never shows the address or the keys on screen.
 3. Open gitaway from the Homebrew Launcher, and press A on your PC under **Tailscale** in the list of computers. When it shows your repos, delete the `tailscale_key` line: the console already has its own identity, in `tailscale.state`.
 
 ### Several computers
 
-The app can keep up to 8, and you choose one when you open it. Give each one its own block, which starts with `computer=` and the name to show:
+The app can keep up to 8, and you choose one when you open it. [Pair](#pairing-at-home) with each one. Each gets its own block in `config.txt`, which starts with `computer=` and the name to show:
 
 ```ini
 tailscale_key=<auth key>
@@ -194,17 +235,19 @@ key=<device key of Laptop>
 server=100.64.0.2:8420
 ```
 
-- A name has up to 32 characters, and two computers can't share a name or a key.
+- A name has up to 32 characters, and two computers can't share a name or a key. If two PCs have the same name, change the one of the first block before pairing the second, or its key is replaced.
 - In a block, `server` is optional. A computer without it is only reached in [the local network](#local-network).
 - With blocks, every `server`, `key` and `allow_http` line goes below a `computer` line. A file without them is one computer, named "PC".
-- Each computer needs its own [server](#configuration), its own key (run `device:add` on it) and, over Tailscale, its own `tailscale serve`. Add its address to the grant of the console too: `"dst": ["100.64.0.1", "100.64.0.2"]`.
+- Each computer needs its own [server](#configuration), its own key (pair with it, or run `device:add` on it) and, over Tailscale, its own `tailscale serve`. Add its address to the grant of the console too: `"dst": ["100.64.0.1", "100.64.0.2"]`.
 - The key of a computer is only sent to that one. Choosing another one with Tailscale joins the network again, which takes a few seconds.
 
 ### Local network
 
-At home, the console can find your PC and connect to it directly. The connection is encrypted with TLS, with a secret made from the key of the device. There is nothing new to type on the console. It is off until you turn it on in each PC.
+At home, the console can find your PC and connect to it directly. The connection is encrypted with TLS, with a secret made from the key of the device. There is nothing new to type on the console. It is off until you turn it on in each PC, which [`npm run pair`](#pairing-at-home) does after asking.
 
 #### Turn it on
+
+`npm run pair` does the first two steps. To do them by hand:
 
 1. Find the name of the network card of the PC, Wi-Fi or cable. It is the one with the address of your home network, such as `wlp3s0` with `192.168.1.20`:
 
@@ -223,23 +266,43 @@ At home, the console can find your PC and connect to it directly. The connection
    ```
 
    The server follows the card, not your home network: on a café, work or hotel Wi-Fi that gives the card a private address, it listens there too. On a PC that travels, delete `lan` if you don't want that.
-3. Restart the server. It keeps listening on `127.0.0.1` for Tailscale, and it also prints:
+3. A running server applies it on its own. It keeps listening on `127.0.0.1` for Tailscale, and it also prints:
 
    ```text
    Answering on the local network (wlp3s0, TCP port 8421)
    Devices can find this server on the local network (UDP port 8421)
    ```
 
-4. Check the firewall. `firewall-cmd --get-active-zones` shows the zone of the card. The `FedoraWorkstation` zone already lets these ports in. In another zone, open them:
-
-   ```bash
-   sudo firewall-cmd --permanent --zone=<zone> --add-port=8421/tcp --add-port=8421/udp
-   sudo firewall-cmd --reload
-   ```
-
-   With another firewall, allow TCP 8421 (or your `port`) and UDP 8421.
+4. Check [the firewall](#firewall).
 
 `"port"` in `lan` changes the TCP port: then open that one for TCP. The search always uses UDP 8421.
+
+#### Firewall
+
+| Port | Use | When |
+| --- | --- | --- |
+| UDP 8421 | The search | While the server runs with `lan` |
+| TCP 8421 (or your `port`) | The connection | While the server runs with `lan` |
+| UDP and TCP 8422 | Pairing | Only while `npm run pair` runs |
+
+`npm run pair` prints the commands for ufw or firewalld, the one that is running, with the network of your card. With `192.168.1.0/24` and ufw:
+
+```bash
+sudo ufw allow from 192.168.1.0/24 to any port 8421:8422 proto tcp
+sudo ufw allow from 192.168.1.0/24 to any port 8421:8422 proto udp
+```
+
+With firewalld, the `FedoraWorkstation` zone already lets these ports in. In another zone:
+
+```bash
+firewall-cmd --get-active-zones   # shows the zone of the card
+sudo firewall-cmd --permanent --zone=<zone> --add-port=8421-8422/tcp --add-port=8421-8422/udp
+sudo firewall-cmd --reload
+```
+
+With another firewall, allow those ports.
+
+Port 8422 can stay open, as nothing listens there when `npm run pair` is not running. To close it, delete the rules that include it (`delete` before `allow` in ufw; `--remove-port` instead of `--add-port` in firewalld, and then `--reload`) and add them again for 8421 only. With your own `port`, 8422 may have a rule of its own, which is the only one to delete.
 
 The server only listens while the card has a private address (`10.x.x.x`, `172.16.x.x` to `172.31.x.x` or `192.168.x.x`), and only answers the devices of that network. Until then, it prints this, and it checks again every few seconds:
 
@@ -251,7 +314,7 @@ If another program has the port, it prints `Local network: can't listen on TCP p
 
 #### On the SD card
 
-A `config.txt` that works with Tailscale needs no change: the computer also shows under **Local network** when it answers. A computer that you only use at home needs a `computer` line and its key, and no `server`:
+A `config.txt` that works with Tailscale needs no change: the computer also shows under **Local network** when it answers. A computer that you only use at home needs a `computer` line and its key, and no `server`, which is what pairing writes:
 
 ```ini
 computer=Desktop
@@ -266,26 +329,33 @@ This applies to whatever network the PC or the console joins, not only to yours 
 
 - **The search:** the console sends a question to the whole network. It shows that something is looking for gitaway, and for how many computers. It has no keys or names, and it is different every time.
 - **The answer:** the PC only answers a question made with the key of one of its devices. Others get nothing from UDP 8421.
-- **A repeated question:** the server ignores one that it has already answered. It only remembers the last 4096, until it restarts. A question recorded where this PC did not see it, or that it has forgotten, can get an answer. That tells that this PC knows that device, and nothing else.
+- **A repeated question:** the server ignores one that it has already answered. It only remembers the last 4096, until it restarts or `lan` changes. A question recorded where this PC did not see it, or that it has forgotten, can get an answer. That tells that this PC knows that device, and nothing else.
 - **The open port:** anyone can see that TCP 8421 speaks TLS. Without a key, the handshake fails, and nothing of the API answers.
 - **A false PC:** someone can copy the answer of your PC from another address. The console starts a handshake with it, which it can't complete, so it never gets the key or a request. But enough copies can keep the console from reaching your PC.
 - **Someone in the middle** can stop or delay the connection, but not read it or change it.
 - **Taking up the server:** it has limits of connections and of questions a second, and a few machines can use them all up, so your console can't get in. A flood can also keep one CPU core busy. In tests on the PC itself, the server kept answering on `127.0.0.1`, which Tailscale uses.
 
+While pairing, so only while `npm run pair` runs:
+
+- **What is visible:** anyone in the network can see the name of the PC, the port, and that it is pairing.
+- **Getting in the way:** others can make the pairing fail. They can't get the key, which never travels.
+- **Someone in the middle** makes the console show a different PIN from the one that the PC can accept. The chance of guessing is at most about 20 in a million for each run.
+- **Press A only if the PC says that the PIN is right.** A false PC can show the next screen on the console without it. Pressing A there saves a key shared with a stranger, over the one of the computer with that name, if there is one.
+
 #### Keep `config.json` private
 
 `config.json` only has the hash of each key, and the API does not accept it. **But in the local network, the hash is enough to pass for your PC.** Whoever can read that file and is in a network with your console can make the console send them the key, and then use it. Don't put the file in shared dotfiles or in backups that others can read.
 
-If it may have leaked, change the key:
+If it may have leaked, change the key, by [pairing again](#pairing-at-home):
 
-1. Delete the device from `devices`.
-2. Run `npm run device:add -- 3ds` again, and add `"write": true` if it had it.
-3. Restart the server.
-4. Put the new key in `config.txt`.
+1. Run `npm run pair` on that PC. Give the console the **same name** as before, such as `3ds`, and answer yes to replacing its key. With another name, the old key would keep working. It asks again if the console can commit.
+2. On the console, press Y, type the PIN on the PC, and press A. It then asks to replace the computer with the name of the PC: press A again. If it does not ask, it has added a second one: see [pairing again](#pairing-at-home).
+
+When the PC says `Paired`, the old key stops working, with no restart. By hand, delete the device from `devices`, run `npm run device:add -- 3ds`, add `"write": true` if it had it, and put the new key in `config.txt`.
 
 #### Turn it off
 
-Delete `lan` from `config.json` and restart the server.
+Delete `lan` from `config.json`. A running server stops listening there on its own.
 
 ### Unencrypted connection (`allow_http`)
 
@@ -303,10 +373,10 @@ To move from it to the encrypted connection:
 
 The SD card has the keys of the device and the identity of the console, all unencrypted. Revoke them:
 
-1. First the keys: on **each computer** of `config.txt`, one by one, delete the device from `~/.config/gitaway/config.json` and restart the server. In your local network, this is the only step that stops the console.
+1. First the keys: on **each computer** of `config.txt`, one by one, delete the device from `~/.config/gitaway/config.json`. A running server refuses its next request, with no restart. Delete only the device, not the file: without it, or with a mistake in it, the server keeps the previous one, and says `Keeping the previous config`. In your local network, this is the only step that stops the console.
 2. Then, if it used Tailscale: in [Machines](https://console.tailscale.com/admin/machines), remove `gitaway-3ds`. It can't reach your computers through Tailscale any more.
 
-To use it again, or another console, delete `/3ds/gitaway/tailscale.state` and repeat the steps with new keys.
+To use it again, or another console, delete `/3ds/gitaway/tailscale.state`, and [pair](#pairing-at-home) or repeat the steps with new keys.
 
 Until you revoke them, whoever has the SD card can, while the PC is on and they can reach it:
 
@@ -318,7 +388,7 @@ A key that can write can't edit files, push, discard your changes on the disk or
 ### What is exposed
 
 - **To the Internet:** nothing.
-- **To your local network:** nothing, unless you turn on [the local network](#what-others-in-your-network-can-see-and-do) or use `allow_http`.
+- **To your local network:** nothing, unless you turn on [the local network](#what-others-in-your-network-can-see-and-do), use `allow_http`, or are [pairing](#what-others-in-your-network-can-see-and-do).
 - **To the devices of your Tailscale network that the rules allow:** without a key, only `/api/health`, which just says that it works, and errors. After several wrong keys, the next ones are rejected for a while, and only the right key is accepted. The size and the duration of the requests are limited.
 - **To Tailscale:** the names, addresses and connection times of your devices. The content is encrypted between the 3DS and the PC, also when it goes through one of its relays.
 
@@ -340,6 +410,19 @@ Nothing connects until you choose one. An unencrypted one is never selected by i
 | A | Connect and show its repos |
 | B | Cancel while it connects |
 | X | Read `config.txt` again and search the local network again |
+| Y | [Pair](#pairing-at-home) with a PC |
+
+While pairing, the app shows the PIN, never the keys:
+
+| Pairing screen | Buttons |
+| --- | --- |
+| Looking for the PC | B: cancel |
+| PIN | B: cancel. X: another PC, if more than one is pairing |
+| The PC accepted | A: save, only if the PC says that the PIN is right. B: cancel |
+| Name already in `config.txt` | A: replace its key. B: cancel |
+| Telling the PC | |
+| Paired | A or B: go back to the computers |
+| Failed | X: try again. B: go back |
 
 B in the list of repos goes back to the computers. What was loaded stays, so choosing the same one in the same way is immediate. There is no search in the background: after closing the lid or changing of Wi-Fi, press X. A search closes the connection and leaves Tailscale, so the next connection over it joins again. What you had checked, your messages and the commits without an answer are kept for each computer.
 
