@@ -6,7 +6,7 @@
 #include <string_view>
 #include <vector>
 
-// The routes and responses of the server. See "API" in the README.
+// The routes and responses of the server. See docs/api.md.
 
 // Unknown is any value that this version of the client doesn't know
 enum class FileState
@@ -142,7 +142,7 @@ std::string cancelBody(const std::string& repoId, const std::string& operation);
 // The text as the content of a JSON string. UTF-8 is left as it is.
 std::string escapeJson(std::string_view text);
 
-// They return false if the response is not what the README says
+// They return false if the response is not what docs/api.md says
 bool parseRepoList(std::string_view json, RepoList& out);
 bool parseRepoStatus(std::string_view json, RepoStatus& out);
 bool parseFileDiff(std::string_view json, FileDiff& out);
