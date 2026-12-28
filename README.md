@@ -104,6 +104,14 @@ The config is in `~/.config/gitaway/config.json`, outside the repo so that it ca
 
 3. Start the server with `npm run dev`, or with `npm run build` and `npm start`.
 
+If `npm run dev` fails with `Config file not found`, create the file by hand with a folder in `roots`:
+
+```bash
+mkdir -p ~/.config/gitaway
+echo '{ "roots": ["/home/you/projects"], "devices": [] }' > ~/.config/gitaway/config.json
+chmod 600 ~/.config/gitaway/config.json
+```
+
 Restart the server after any change to the file. To revoke a key, delete its device from `devices` and restart.
 
 Repos are searched up to 4 levels below each root, including the ones inside other repos. Symbolic links and `node_modules` are skipped.
