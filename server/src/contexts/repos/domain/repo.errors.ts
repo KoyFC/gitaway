@@ -1,58 +1,42 @@
-export class RepoNotFoundError extends Error {
-  constructor() {
-    super("Repo not found");
-    this.name = "RepoNotFoundError";
+// The name of each error is the one of its class
+class NamedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = new.target.name;
   }
 }
 
-export class RepoReadOnlyError extends Error {
-  constructor() {
-    super("This device can't commit in this repo");
-    this.name = "RepoReadOnlyError";
-  }
+export class RepoNotFoundError extends NamedError {
+  constructor() { super("Repo not found"); }
 }
 
-export class FileNotChangedError extends Error {
-  constructor() {
-    super("The file has no changes");
-    this.name = "FileNotChangedError";
-  }
+export class RepoReadOnlyError extends NamedError {
+  constructor() { super("This device can't commit in this repo"); }
 }
 
-export class UnsupportedFileNameError extends Error {
-  constructor() {
-    super("Only files with UTF-8 names can be read");
-    this.name = "UnsupportedFileNameError";
-  }
+export class FileNotChangedError extends NamedError {
+  constructor() { super("The file has no changes"); }
 }
 
-export class CommitNotFoundError extends Error {
-  constructor() {
-    super("Commit not found");
-    this.name = "CommitNotFoundError";
-  }
+export class UnsupportedFileNameError extends NamedError {
+  constructor() { super("Only files with UTF-8 names can be read"); }
 }
 
-export class FileNotInCommitError extends Error {
-  constructor() {
-    super("The commit does not change this file");
-    this.name = "FileNotInCommitError";
-  }
+export class CommitNotFoundError extends NamedError {
+  constructor() { super("Commit not found"); }
+}
+
+export class FileNotInCommitError extends NamedError {
+  constructor() { super("The commit does not change this file"); }
 }
 
 // As in a partial clone, where git only downloads some files
-export class ContentNotLocalError extends Error {
-  constructor() {
-    super("The content of this file is not on the PC");
-    this.name = "ContentNotLocalError";
-  }
+export class ContentNotLocalError extends NamedError {
+  constructor() { super("The content of this file is not on the PC"); }
 }
 
-export class GitTimeoutError extends Error {
-  constructor() {
-    super("Git took too long to answer");
-    this.name = "GitTimeoutError";
-  }
+export class GitTimeoutError extends NamedError {
+  constructor() { super("Git took too long to answer"); }
 }
 
 export type WriteErrorCode = "nothing-to-commit" | "missing-identity" | "repo-busy" | "content-changed" | "has-hooks"
@@ -60,9 +44,6 @@ export type WriteErrorCode = "nothing-to-commit" | "missing-identity" | "repo-bu
   | "too-many-files" | "not-supported" | "cancelled" | "git-failed";
 
 // Why a file can't be committed, or a repo was not changed. The message is shown to the user.
-export class RepoWriteError extends Error {
-  constructor(readonly code: WriteErrorCode, message: string) {
-    super(message);
-    this.name = "RepoWriteError";
-  }
+export class RepoWriteError extends NamedError {
+  constructor(readonly code: WriteErrorCode, message: string) { super(message); }
 }

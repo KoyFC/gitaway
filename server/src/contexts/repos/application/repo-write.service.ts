@@ -3,7 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { canWriteIn, type Device } from "#contexts/devices/domain/device.entity.js";
-import { cutFiles, getFileState, type RepoService } from "#contexts/repos/application/repo.service.js";
+import {
+  conflictsError,
+  cutFiles,
+  getFileState,
+  REPLACEMENT_CHARACTER,
+  type RepoService,
+} from "#contexts/repos/application/repo.service.js";
 import type { WriteQueue } from "#contexts/repos/application/write.queue.js";
 import type { DeviceCommit } from "#contexts/repos/domain/device-commit.entity.js";
 import { GitTimeoutError, RepoReadOnlyError, RepoWriteError } from "#contexts/repos/domain/repo.errors.js";
@@ -13,8 +19,6 @@ import type { GitWriteClient } from "#contexts/repos/infrastructure/git-write.cl
 import type { StatusEntry } from "#contexts/repos/infrastructure/status-parser.js";
 import { HttpError } from "#utils/http-error.js";
 
-// What Node puts in place of the bytes it can't decode, so the real name is lost
-const REPLACEMENT_CHARACTER = "\ufffd";
 const NO_OID_REGEX = /^0+$/;
 // The oldest ones are forgotten
 const MAX_CANCELLED = 1000;
@@ -433,10 +437,6 @@ function changedError(): RepoWriteError {
 
 function inProgressError(): RepoWriteError {
   return new RepoWriteError("in-progress", "This repo has a merge or a rebase in progress. End it on the PC");
-}
-
-function conflictsError(): RepoWriteError {
-  return new RepoWriteError("conflicts", "Solve the conflicts on the PC first");
 }
 
 function cutStatusError(): RepoWriteError {

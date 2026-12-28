@@ -1,5 +1,6 @@
 import { type Request, type Response, Router } from "express";
 import type { HistoryController } from "#contexts/repos/application/history.controller.js";
+import { repoErrorMiddleware } from "#contexts/repos/application/repo-error.middleware.js";
 import type { RepoController } from "#contexts/repos/application/repo.controller.js";
 import type { RepoWriteController } from "#contexts/repos/application/repo-write.controller.js";
 import { requireWrite } from "#middlewares/auth.middleware.js";
@@ -47,6 +48,8 @@ export function repoRoutes(
   router.post("/commit", requireWrite, readBody, limit((req, res) => repoWriteController.commit(req, res)));
   // Without the limit, so that it can always answer
   router.post("/commit/cancel", requireWrite, readBody, (req, res) => repoWriteController.cancelCommit(req, res));
+
+  router.use(repoErrorMiddleware);
 
   return router;
 }

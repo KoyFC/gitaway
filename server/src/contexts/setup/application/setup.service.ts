@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { homedir, type NetworkInterfaceInfo, networkInterfaces } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { canWriteSomewhere, type Device } from "#contexts/devices/domain/device.entity.js";
@@ -11,7 +11,7 @@ import { type Config, parseConfig, readConfigText, writeConfig } from "#utils/co
 import { createFolderDialog, type FolderDialog } from "#utils/folder-dialog.js";
 import { HttpError } from "#utils/http-error.js";
 import { LAN_PORT } from "#utils/lan-server.js";
-import { findLanInterfaces, getNetworkCidr, getPrivateNetworks } from "#utils/network.js";
+import { findLanInterfaces, getNetworkCidr, getPrivateNetworks, isPhysicalCard } from "#utils/network.js";
 import { expandHome, findFirewall, type Firewall, getFirewallHint } from "#utils/pair-setup.js";
 
 const COMMITS_SHOWN = 50;
@@ -282,8 +282,7 @@ export class SetupService {
   }
 
   private findCards(interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>) {
-    const isPhysical = this.options.isPhysical ?? ((name: string) => existsSync(`/sys/class/net/${name}/device`));
-    return findLanInterfaces(interfaces, isPhysical);
+    return findLanInterfaces(interfaces, this.options.isPhysical ?? isPhysicalCard);
   }
 
   private sign(kind: string, value: string): string {

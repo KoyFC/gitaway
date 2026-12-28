@@ -1,6 +1,6 @@
 import type { Request, Response } from "express";
 import type { HistoryService } from "#contexts/repos/application/history.service.js";
-import { handleServiceError, parsePath, parseRepoId } from "#contexts/repos/application/repo.controller.js";
+import { parsePath, parseRepoId } from "#contexts/repos/application/repo.controller.js";
 import { CommitNotFoundError } from "#contexts/repos/domain/repo.errors.js";
 import { HttpError } from "#utils/http-error.js";
 
@@ -16,33 +16,19 @@ export class HistoryController {
     const id = parseRepoId(req.query.repo);
     const skip = parseSkip(req.query.skip);
 
-    try {
-      const from = req.query.from === undefined ? undefined : parseHash(req.query.from);
-      res.json(await this.historyService.getHistory(id, from, skip));
-    } catch (error) {
-      handleServiceError(error, res);
-    }
+    const from = req.query.from === undefined ? undefined : parseHash(req.query.from);
+    res.json(await this.historyService.getHistory(id, from, skip));
   }
 
   async getCommit(req: Request, res: Response) {
     const id = parseRepoId(req.query.repo);
-
-    try {
-      res.json(await this.historyService.getCommit(id, parseHash(req.query.commit)));
-    } catch (error) {
-      handleServiceError(error, res);
-    }
+    res.json(await this.historyService.getCommit(id, parseHash(req.query.commit)));
   }
 
   async getDiff(req: Request, res: Response) {
     const id = parseRepoId(req.query.repo);
     const path = parsePath(req.query.path);
-
-    try {
-      res.json(await this.historyService.getDiff(id, parseHash(req.query.commit), path));
-    } catch (error) {
-      handleServiceError(error, res);
-    }
+    res.json(await this.historyService.getDiff(id, parseHash(req.query.commit), path));
   }
 }
 

@@ -283,13 +283,7 @@ function buildEditor(device: Device): Node[] {
 async function saveWrite(device: Device, fields: HTMLFieldSetElement, save: HTMLButtonElement): Promise<void> {
   const edit = editing!;
   say("devices", "");
-  if (edit.mode === "all" && device.write !== true && !(await confirmAction(
-    `Let ${device.name} commit in every repo?`,
-    `${device.name} will be able to create commits, with your name, in every repo of your folders, `
-      + "also in the ones that you add later.",
-    "Allow every repo",
-    save,
-  ))) {
+  if (edit.mode === "all" && device.write !== true && !(await confirmEveryRepo(device.name, save))) {
     return;
   }
   const write = edit.mode === "some" ? getShownPaths(edit.paths, device.write) : edit.mode === "all";
@@ -335,6 +329,16 @@ async function revokeDevice(device: Device, opener: HTMLButtonElement): Promise<
     // It can have been drawn again, over what there is now
     (opener.isConnected ? opener : byId("devices-title")).focus();
   }
+}
+
+function confirmEveryRepo(name: string, opener: HTMLElement): Promise<boolean> {
+  return confirmAction(
+    `Let ${name} commit in every repo?`,
+    `${name} will be able to create commits, with your name, in every repo of your folders, `
+      + "also in the ones that you add later.",
+    "Allow every repo",
+    opener,
+  );
 }
 
 // A question before something that can't be undone or that gives more access
@@ -424,7 +428,7 @@ async function checkFolder(): Promise<void> {
   say("folders", "");
   await whileBusy(["folder-path"], async () => {
     try {
-      const { path, repos: count } = await post<{ path: string; repos: number }>("folders/check", { path: input.value });
+      const { path, repos: count } = await send<{ path: string; repos: number }>("folders/check", { path: input.value });
       showFound(path, count);
     } catch (error) {
       fail("folders", error);
@@ -443,7 +447,7 @@ async function chooseFolder(): Promise<void> {
   let isChosen = false;
   await whileBusy(["folder-path"], async () => {
     try {
-      const { path } = await post<{ path: string | null }>("folders/choose", {});
+      const { path } = await send<{ path: string | null }>("folders/choose", {});
       say("folders", "");
       if (path !== null) {
         input.value = path;
@@ -679,13 +683,7 @@ async function startPairing(): Promise<void> {
   const revision = pairRevision ?? current!.revision;
   const start = byId<HTMLButtonElement>("pair-start");
   say("pairing", "");
-  if (write === true && old?.write !== true && !(await confirmAction(
-    `Let ${name} commit in every repo?`,
-    `${name} will be able to create commits, with your name, in every repo of your folders, `
-      + "also in the ones that you add later.",
-    "Allow every repo",
-    start,
-  ))) {
+  if (write === true && old?.write !== true && !(await confirmEveryRepo(name, start))) {
     return;
   }
   isStarting = true;
@@ -706,13 +704,13 @@ async function startPairing(): Promise<void> {
 
 async function sendPin(): Promise<void> {
   const input = byId<HTMLInputElement>("pin");
-  const send = byId<HTMLButtonElement>("pin-send");
+  const submit = byId<HTMLButtonElement>("pin-send");
   say("pairing", "");
   setMessage("pin-result", "");
-  input.disabled = send.disabled = true;
+  input.disabled = submit.disabled = true;
   edits++;
   try {
-    const { result } = await post<{ result: "accepted" | "wrong" | "none" }>("pairing/pin", { pin: input.value });
+    const { result } = await send<{ result: "accepted" | "wrong" | "none" }>("pairing/pin", { pin: input.value });
     edits++;
     if (result === "wrong") {
       input.value = "";
@@ -720,14 +718,14 @@ async function sendPin(): Promise<void> {
     } else if (result === "none") {
       setMessage("pin-result", "No console is showing a PIN yet");
     }
-    input.disabled = send.disabled = false;
+    input.disabled = submit.disabled = false;
     input.focus();
     await refresh();
   } catch (error) {
     edits++;
     fail("pairing", error);
   } finally {
-    input.disabled = send.disabled = false;
+    input.disabled = submit.disabled = false;
   }
 }
 
@@ -801,16 +799,12 @@ async function send<T>(path: string, body?: unknown): Promise<T> {
   return (await res.json()) as T;
 }
 
-function post<T>(path: string, body: unknown): Promise<T> {
-  return send<T>(path, body);
-}
-
 // A change to the config. Returns the new state, or undefined if it could not be made, which
 // is said in its section.
 async function change(section: Section, path: string, body: unknown): Promise<State | undefined> {
   edits++;
   try {
-    const state = await post<State>(path, body);
+    const state = await send<State>(path, body);
     // The user knows about this change, so it doesn't refuse the start of a pairing
     pairRevision = null;
     return state;

@@ -1,7 +1,7 @@
 import { lstat, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseDiff, type ParsedDiff } from "#contexts/repos/infrastructure/diff-parser.js";
-import type { GitRunner } from "#contexts/repos/infrastructure/git-runner.js";
+import { type GitRunner, nulTerminated } from "#contexts/repos/infrastructure/git-runner.js";
 import { parseStatus, type ParsedStatus } from "#contexts/repos/infrastructure/status-parser.js";
 
 const MAX_LINE_BYTES = 8192;
@@ -114,7 +114,7 @@ export class GitClient {
     }
     const { stdout, truncated } = await this.runner.run(path, ["check-attr", "-z", "--stdin", "filter"], {
       maxBytes: MAX_ATTR_BYTES,
-      input: filePaths.map((filePath) => `${filePath}\0`).join(""),
+      input: nulTerminated(filePaths),
     });
     if (truncated) {
       throw new Error("git check-attr was cut because of too much output");

@@ -1,8 +1,7 @@
 import type { Request, Response } from "express";
-import { handleServiceError, parseRepoId } from "#contexts/repos/application/repo.controller.js";
+import { parseRepoId } from "#contexts/repos/application/repo.controller.js";
 import { MAX_FILES } from "#contexts/repos/application/repo.service.js";
 import type { RepoWriteService } from "#contexts/repos/application/repo-write.service.js";
-import { RepoReadOnlyError, RepoWriteError } from "#contexts/repos/domain/repo.errors.js";
 import { getDevice } from "#middlewares/auth.middleware.js";
 import { HttpError } from "#utils/http-error.js";
 
@@ -30,12 +29,7 @@ export class RepoWriteController {
     this.track(res);
     const repo = parseRepoId(req.query.repo);
     const snapshot = parseSnapshot(req.query.snapshot);
-
-    try {
-      res.json(await this.repoWriteService.previewCommit(repo, snapshot, getDevice(res)));
-    } catch (error) {
-      handleWriteError(error, res);
-    }
+    res.json(await this.repoWriteService.previewCommit(repo, snapshot, getDevice(res)));
   }
 
   async commit(req: Request, res: Response) {
@@ -45,25 +39,15 @@ export class RepoWriteController {
     const files = parseFiles(req.body.files);
     const message = parseMessage(req.body.message);
     const operation = parseOperation(req.body.operation);
-
-    try {
-      const hash = await this.repoWriteService.commit(repo, { snapshot, files, message, operation }, getDevice(res));
-      res.status(201).json({ hash });
-    } catch (error) {
-      handleWriteError(error, res);
-    }
+    const hash = await this.repoWriteService.commit(repo, { snapshot, files, message, operation }, getDevice(res));
+    res.status(201).json({ hash });
   }
 
   async cancelCommit(req: Request, res: Response) {
     this.track(res);
     const repo = parseRepoId(req.body.repo);
     const operation = parseOperation(req.body.operation);
-
-    try {
-      res.json(await this.repoWriteService.cancelCommit(repo, operation, getDevice(res)));
-    } catch (error) {
-      handleWriteError(error, res);
-    }
+    res.json(await this.repoWriteService.cancelCommit(repo, operation, getDevice(res)));
   }
 
   private track(res: Response): void {
@@ -103,16 +87,4 @@ function parseFiles(value: unknown): string[] {
     throw new HttpError(400, `files must be 1 to ${MAX_FILES} different versions from /api/status`);
   }
   return value;
-}
-
-function handleWriteError(error: unknown, res: Response): void {
-  if (error instanceof RepoWriteError) {
-    res.status(409).json({ message: error.message, code: error.code });
-    return;
-  }
-  if (error instanceof RepoReadOnlyError) {
-    res.status(403).json({ message: error.message, code: "read-only" });
-    return;
-  }
-  handleServiceError(error, res);
 }

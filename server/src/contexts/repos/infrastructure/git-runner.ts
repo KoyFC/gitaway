@@ -195,6 +195,11 @@ export class GitRunner {
   }
 }
 
+// For the lists that git reads from the standard input with -z
+export function nulTerminated(items: string[]): string {
+  return items.map((item) => `${item}\0`).join("");
+}
+
 function abortError(args: string[]): Error {
   return new Error(`git ${args[0]} was aborted`);
 }

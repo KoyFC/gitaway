@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { GitTimeoutError, RepoWriteError } from "#contexts/repos/domain/repo.errors.js";
 import type { GitClient } from "#contexts/repos/infrastructure/git.client.js";
-import type { GitOptions, GitRunner } from "#contexts/repos/infrastructure/git-runner.js";
+import { type GitOptions, type GitRunner, nulTerminated } from "#contexts/repos/infrastructure/git-runner.js";
 
 const MAX_OUTPUT_BYTES = 64 * 1024;
 // The paths that are asked for fit in a list, but a folder could have many under it
@@ -84,14 +84,14 @@ export class GitWriteClient {
   }
 
   async removeFromIndex(path: string, filePaths: string[], indexFile: string): Promise<void> {
-    const input = filePaths.map((filePath) => `${filePath}\0`).join("");
+    const input = nulTerminated(filePaths);
     await this.write(path, ["update-index", "--force-remove", "-z", "--stdin"], { input, indexFile });
   }
 
   async addToIndex(path: string, filePaths: string[], indexFile: string): Promise<void> {
     // In case a filter appears after checking that there is none
     const config = await this.gitClient.getDisabledFilters(path, true);
-    const input = filePaths.map((filePath) => `${filePath}\0`).join("");
+    const input = nulTerminated(filePaths);
     await this.write(path, ["update-index", "--add", "-z", "--stdin"], { input, indexFile, config });
   }
 
@@ -122,8 +122,7 @@ export class GitWriteClient {
 
   // Writes the real index. Each line is "<mode> <object>\t<path>", and mode 0 removes the path.
   async writeIndex(path: string, lines: string[]): Promise<void> {
-    const input = lines.map((line) => `${line}\0`).join("");
-    await this.write(path, ["update-index", "-z", "--index-info"], { input });
+    await this.write(path, ["update-index", "-z", "--index-info"], { input: nulTerminated(lines) });
   }
 
   // Git would stop a merge or a squash to let the user write the message

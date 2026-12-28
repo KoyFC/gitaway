@@ -23,7 +23,7 @@ const MAX_REPOS = 200;
 // How many repos are asked for their branch at the same time
 const BATCH_SIZE = 8;
 // What Node puts in place of the bytes it can't decode, so the real name is lost
-const REPLACEMENT_CHARACTER = "\ufffd";
+export const REPLACEMENT_CHARACTER = "\ufffd";
 export const MAX_FILES = 200;
 // Very long paths could make a big response even with few files
 const MAX_FILES_BYTES = 64 * 1024;
@@ -211,7 +211,7 @@ function isOnlyCopy({ staged, unstaged }: StatusEntry): boolean {
 function getBlockedByStatus(entry: StatusEntry): RepoWriteError | null {
   const { path, staged, unstaged } = entry;
   if (unstaged?.state === "conflicted") {
-    return new RepoWriteError("conflicts", "Solve the conflicts on the PC first");
+    return conflictsError();
   }
   if (path.includes(REPLACEMENT_CHARACTER) || staged?.oldPath?.includes(REPLACEMENT_CHARACTER)) {
     return new RepoWriteError("not-supported", "Files whose names are not UTF-8 can only be committed on the PC");
@@ -230,19 +230,27 @@ function getBlockedByStatus(entry: StatusEntry): RepoWriteError | null {
   return null;
 }
 
-// The first files that fit in a response
-export function cutFiles(entries: StatusEntry[]): StatusEntry[] {
-  const files: StatusEntry[] = [];
+export function conflictsError(): RepoWriteError {
+  return new RepoWriteError("conflicts", "Solve the conflicts on the PC first");
+}
+
+// The first items that fit in a response, counting each one as the JSON that describe gives
+export function cutList<T>(items: T[], describe: (item: T) => unknown): T[] {
+  const fitting: T[] = [];
   let bytes = 0;
-  for (const entry of entries.slice(0, MAX_FILES)) {
-    bytes += Buffer.byteLength(JSON.stringify(toChangedFile(entry, NO_VERSION, LONGEST_BLOCKED)));
+  for (const item of items.slice(0, MAX_FILES)) {
+    bytes += Buffer.byteLength(JSON.stringify(describe(item)));
     if (bytes > MAX_FILES_BYTES) {
       break;
     }
-    files.push(entry);
+    fitting.push(item);
   }
 
-  return files;
+  return fitting;
+}
+
+export function cutFiles(entries: StatusEntry[]): StatusEntry[] {
+  return cutList(entries, (entry) => toChangedFile(entry, NO_VERSION, LONGEST_BLOCKED));
 }
 
 function toChangedFile(entry: StatusEntry, version: string, blocked: BlockedCode | null): ChangedFile {

@@ -1,4 +1,4 @@
-import { MAX_FILES, type RepoService } from "#contexts/repos/application/repo.service.js";
+import { cutList, REPLACEMENT_CHARACTER, type RepoService } from "#contexts/repos/application/repo.service.js";
 import type { CommitDetails, CommitFile, CommitSummary, History } from "#contexts/repos/domain/commit.entity.js";
 import type { FileDiff } from "#contexts/repos/domain/file-diff.entity.js";
 import {
@@ -7,17 +7,13 @@ import {
   FileNotInCommitError,
   UnsupportedFileNameError,
 } from "#contexts/repos/domain/repo.errors.js";
-import type { GitHistoryClient, RawCommit } from "#contexts/repos/infrastructure/git-history.client.js";
+import type { CommitChange, GitHistoryClient, RawCommit } from "#contexts/repos/infrastructure/git-history.client.js";
 
 export const PAGE_SIZE = 50;
 // In characters, not bytes, so that none is cut in half
 const MAX_SUMMARY_LENGTH = 200;
 const MAX_AUTHOR_LENGTH = 200;
 const MAX_MESSAGE_LENGTH = 4000;
-// Very long paths could make a big response even with few files
-const MAX_FILES_BYTES = 64 * 1024;
-// What Node puts in place of the bytes it can't decode, so the real name is lost
-const REPLACEMENT_CHARACTER = "\ufffd";
 // They could break a line or a list on the console
 const CONTROL_REGEX = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
 
@@ -55,16 +51,7 @@ export class HistoryService {
     const commit = await this.historyClient.getCommit(path, hash);
     const { files, truncated } = await this.historyClient.getChanges(path, commit.parent, hash);
 
-    const listed: CommitFile[] = [];
-    let bytes = 0;
-    for (const { path: filePath, oldPath, status } of files.slice(0, MAX_FILES)) {
-      const file = { path: filePath, ...(oldPath !== undefined && { oldPath }), status };
-      bytes += Buffer.byteLength(JSON.stringify(file));
-      if (bytes > MAX_FILES_BYTES) {
-        break;
-      }
-      listed.push(file);
-    }
+    const listed = cutList(files, toCommitFile).map(toCommitFile);
 
     const { shortHash, author, date } = commit;
     return {
@@ -91,8 +78,8 @@ export class HistoryService {
       throw new UnsupportedFileNameError();
     }
 
-    const { oldPath, status, type, oids } = change;
-    const file = { path: filePath, ...(oldPath !== undefined && { oldPath }), status };
+    const { oldPath, type, oids } = change;
+    const file = toCommitFile(change);
     // The patch of a symbolic link is its target, which can be an absolute path
     if (type !== "file") {
       return { ...file, kind: type, patch: null, truncated: false };
@@ -115,6 +102,11 @@ export class HistoryService {
       throw new CommitNotFoundError();
     }
   }
+}
+
+// Without the fields of a change that don't go out
+function toCommitFile({ path, oldPath, status }: CommitChange): CommitFile {
+  return { path, ...(oldPath !== undefined && { oldPath }), status };
 }
 
 function cleanLine(text: string): string {

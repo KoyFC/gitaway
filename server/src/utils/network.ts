@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import type { NetworkInterfaceInfo } from "node:os";
 
 export type Network = { address: string; netmask: string };
@@ -37,6 +38,11 @@ export function getPrivateNetworks(name: string, interfaces: NodeJS.Dict<Network
     .filter(({ family, internal, address, netmask }) => family === "IPv4" && !internal
       && PRIVATE_NETWORKS.some((range) => isInNetwork(address, range) && toNumber(netmask) >= toNumber(range.netmask)))
     .map(({ address, netmask }) => ({ address, netmask }));
+}
+
+// Whether it is a real card, not a virtual one as of a VPN or of containers
+export function isPhysicalCard(name: string): boolean {
+  return existsSync(`/sys/class/net/${name}/device`);
 }
 
 // The cards that a console could be in, the physical ones first. A network of one or two
