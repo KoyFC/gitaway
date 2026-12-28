@@ -17,6 +17,8 @@ namespace color = ui::color;
 constexpr float CELL_WIDTH = 8.0f;
 constexpr float LINE_HEIGHT = 15.0f;
 constexpr float CODE_SCALE = 0.5f;
+// What is left of the edge of a line when it is scrolled to the side
+constexpr float THIN_EDGE = 2.0f;
 constexpr int VISIBLE_COLUMNS = 50;
 
 constexpr int CIRCLE_MAX = 156;
@@ -71,7 +73,7 @@ u32 getTokenColor(TokenKind kind)
 	case TokenKind::Text:
 		break;
 	}
-	return color::TEXT;
+	return color::CODE;
 }
 
 // Why there are no lines to show
@@ -155,23 +157,26 @@ void App::drawPatch(float top, int visibleLines) const
 	const int endLine = std::min(firstLine + visibleLines, patch.getLineCount());
 	const int endColumn = firstColumn + VISIBLE_COLUMNS;
 
+	ui::drawRect(0.0f, top, ui::TOP_WIDTH, ui::SCREEN_HEIGHT - top, color::CODE_BACKGROUND);
 	for (int i = firstLine; i < endLine; i++)
 	{
 		const float y = top + static_cast<float>(i - firstLine) * LINE_HEIGHT;
-		u32 textColor = color::TEXT;
-		u32 background = color::BACKGROUND;
+		u32 textColor = color::CODE;
+		u32 background = color::CODE_BACKGROUND;
+		// Behind the "+" and "-", because the backgrounds are pale
+		u32 edge = color::CODE_BACKGROUND;
 		switch (patch.getType(i))
 		{
 		case PatchLineType::Added:
-			textColor = color::ADDED;
 			background = color::ADDED_BACKGROUND;
+			edge = color::ADDED_EDGE;
 			break;
 		case PatchLineType::Removed:
-			textColor = color::REMOVED;
 			background = color::REMOVED_BACKGROUND;
+			edge = color::REMOVED_EDGE;
 			break;
 		case PatchLineType::Hunk:
-			textColor = color::ACCENT;
+			textColor = color::HUNK;
 			background = color::HUNK_BACKGROUND;
 			break;
 		case PatchLineType::Note:
@@ -180,8 +185,10 @@ void App::drawPatch(float top, int visibleLines) const
 		case PatchLineType::Context:
 			break;
 		}
-		if (background != color::BACKGROUND)
+		if (background != color::CODE_BACKGROUND)
 			ui::drawRect(0.0f, y, ui::TOP_WIDTH, LINE_HEIGHT, background);
+		if (edge != color::CODE_BACKGROUND)
+			ui::drawRect(0.0f, y, firstColumn == 0 ? CELL_WIDTH : THIN_EDGE, LINE_HEIGHT, edge);
 
 		const std::string_view line = patch.getLine(i);
 		const bool isHighlighted = patch.isHighlighted(i);
@@ -194,7 +201,7 @@ void App::drawPatch(float top, int visibleLines) const
 			if (cell.column < firstColumn)
 				continue;
 			const float x = static_cast<float>(cell.column - firstColumn) * CELL_WIDTH;
-			// The "+" and "-" keep the color of their line
+			// The "+" and "-" are not code
 			const u32 cellColor = isHighlighted && cell.offset > 0 ? getTokenColor(scanner.getKind(cell.offset))
 				: textColor;
 			ui::drawCell(cell.character, x, y, CELL_WIDTH * static_cast<float>(cell.width), CODE_SCALE, cellColor);

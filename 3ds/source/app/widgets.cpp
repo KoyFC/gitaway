@@ -101,7 +101,7 @@ u32 getStateColor(FileState state)
 		return color::STAGED;
 	case FileState::Deleted:
 	case FileState::Conflicted:
-		return color::REMOVED;
+		return color::DELETED;
 	default:
 		return color::UNSTAGED;
 	}

@@ -29,16 +29,21 @@ constexpr u32 WARNING = rgb(0x8A5200);
 constexpr u32 ERROR = rgb(0xB00020);
 constexpr u32 STAGED = rgb(0x1B7030);
 constexpr u32 UNSTAGED = rgb(0xB04300);
-constexpr u32 ADDED = rgb(0x0B4A1A);
-constexpr u32 ADDED_BACKGROUND = rgb(0xC6ECCB);
-constexpr u32 REMOVED = rgb(0x7A101C);
-constexpr u32 REMOVED_BACKGROUND = rgb(0xF8CDD0);
-constexpr u32 HUNK_BACKGROUND = rgb(0xDCDCDC);
-// Of the code, readable on the three backgrounds of the diff
-constexpr u32 KEYWORD = rgb(0x5B2A9D);
-constexpr u32 STRING = rgb(0x8A3200);
-constexpr u32 COMMENT = rgb(0x4F5560);
-constexpr u32 NUMBER = rgb(0x0B4F8A);
+constexpr u32 DELETED = rgb(0x7A101C);
+
+// The diff has the light colors of GitHub Desktop, which need its pale backgrounds
+constexpr u32 CODE = rgb(0x24292E);
+constexpr u32 CODE_BACKGROUND = rgb(0xFFFFFF);
+constexpr u32 ADDED_BACKGROUND = rgb(0xE6FFED);
+constexpr u32 ADDED_EDGE = rgb(0x85E89D);
+constexpr u32 REMOVED_BACKGROUND = rgb(0xFFEEF0);
+constexpr u32 REMOVED_EDGE = rgb(0xFDAEB7);
+constexpr u32 HUNK = rgb(0x586069);
+constexpr u32 HUNK_BACKGROUND = rgb(0xF1F8FF);
+constexpr u32 KEYWORD = rgb(0xD73A49);
+constexpr u32 STRING = rgb(0x032F62);
+constexpr u32 COMMENT = rgb(0x6A737D);
+constexpr u32 NUMBER = rgb(0x005CC5);
 
 } // namespace color
 
