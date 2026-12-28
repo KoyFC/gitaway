@@ -63,6 +63,8 @@ test("the menu entry quotes the path of the launcher twice", () => {
 
   assert.ok(entry.split("\n").includes(`Exec="/h a/%%u/\\\\$x/\\\\"q\\\\"/\\\\\`c\\\\\`/b\\\\\\\\s/gitaway"`), entry);
   assert.ok(entry.startsWith("# Created by gitaway\n[Desktop Entry]\n"));
+  // A name of the icon themes, so there is no file to install
+  assert.ok(entry.split("\n").includes("Icon=network-server"));
 });
 
 test("sh runs the launcher with the paths as they are", () => {

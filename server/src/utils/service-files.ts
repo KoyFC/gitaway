@@ -71,6 +71,7 @@ export function getDesktopEntry(launcher: string): string {
 Type=Application
 Name=gitaway
 Comment=Open the page of the gitaway server
+Icon=network-server
 Exec="${argument}"
 Terminal=false
 Categories=Development;
