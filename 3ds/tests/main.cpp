@@ -18,6 +18,7 @@ void testTlsStream();
 void testPatch();
 void testPreview();
 void testSelection();
+void testSyntax();
 void testListView();
 void testReleaseGate();
 void testMessageLayout();
@@ -44,6 +45,7 @@ int main()
 	testPatch();
 	testPreview();
 	testSelection();
+	testSyntax();
 	testListView();
 	testReleaseGate();
 	testMessageLayout();

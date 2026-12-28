@@ -34,6 +34,11 @@ constexpr u32 ADDED_BACKGROUND = rgb(0xC6ECCB);
 constexpr u32 REMOVED = rgb(0x7A101C);
 constexpr u32 REMOVED_BACKGROUND = rgb(0xF8CDD0);
 constexpr u32 HUNK_BACKGROUND = rgb(0xDCDCDC);
+// Of the code, readable on the three backgrounds of the diff
+constexpr u32 KEYWORD = rgb(0x5B2A9D);
+constexpr u32 STRING = rgb(0x8A3200);
+constexpr u32 COMMENT = rgb(0x4F5560);
+constexpr u32 NUMBER = rgb(0x0B4F8A);
 
 } // namespace color
 

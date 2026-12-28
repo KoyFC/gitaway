@@ -56,6 +56,24 @@ const char* getStateName(FileState state)
 	}
 }
 
+u32 getTokenColor(TokenKind kind)
+{
+	switch (kind)
+	{
+	case TokenKind::Keyword:
+		return color::KEYWORD;
+	case TokenKind::String:
+		return color::STRING;
+	case TokenKind::Comment:
+		return color::COMMENT;
+	case TokenKind::Number:
+		return color::NUMBER;
+	case TokenKind::Text:
+		break;
+	}
+	return color::TEXT;
+}
+
 // Why there are no lines to show
 const char* getEmptyDiffMessage(const FileDiff& diff)
 {
@@ -165,14 +183,21 @@ void App::drawPatch(float top, int visibleLines) const
 		if (background != color::BACKGROUND)
 			ui::drawRect(0.0f, y, ui::TOP_WIDTH, LINE_HEIGHT, background);
 
-		CellReader reader(patch.getLine(i));
+		const std::string_view line = patch.getLine(i);
+		const bool isHighlighted = patch.isHighlighted(i);
+		// From the start of the line, also when it is scrolled to the side
+		SyntaxScanner scanner(line, 1, patch.getLanguage(), patch.getState(i));
+		CellReader reader(line);
 		Cell cell;
 		while (reader.next(cell) && cell.column < endColumn)
 		{
 			if (cell.column < firstColumn)
 				continue;
 			const float x = static_cast<float>(cell.column - firstColumn) * CELL_WIDTH;
-			ui::drawCell(cell.character, x, y, CELL_WIDTH * static_cast<float>(cell.width), CODE_SCALE, textColor);
+			// The "+" and "-" keep the color of their line
+			const u32 cellColor = isHighlighted && cell.offset > 0 ? getTokenColor(scanner.getKind(cell.offset))
+				: textColor;
+			ui::drawCell(cell.character, x, y, CELL_WIDTH * static_cast<float>(cell.width), CODE_SCALE, cellColor);
 		}
 	}
 	drawScrollBar(ui::TOP_WIDTH - 3.0f, top, ui::SCREEN_HEIGHT - top, loadedDiff.topLine, visibleLines, patch.getLineCount());

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "syntax.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -23,6 +25,8 @@ struct Cell
 	uint32_t character;
 	int column;
 	int width;
+	// Where it is in the line, in bytes
+	uint32_t offset;
 };
 
 // Goes through the characters of a line in order, giving their place on the grid.
@@ -30,7 +34,7 @@ struct Cell
 class CellReader
 {
 public:
-	explicit CellReader(std::string_view line) : p(line.data()), end(line.data() + line.size()) {}
+	explicit CellReader(std::string_view line) : begin(line.data()), p(line.data()), end(line.data() + line.size()) {}
 
 	// Returns false at the end of the line
 	bool next(Cell& cell);
@@ -38,6 +42,7 @@ public:
 	int getColumn() const { return column; }
 
 private:
+	const char* begin;
 	const char* p;
 	const char* end;
 	int column = 0;
@@ -49,12 +54,18 @@ private:
 class Patch
 {
 public:
-	void set(std::string newText);
+	// The language is for the colors of the code
+	void set(std::string newText, Language newLanguage = Language::None);
 	void clear() { set({}); }
 
 	int getLineCount() const { return static_cast<int>(lines.size()); }
 	std::string_view getLine(int index) const;
 	PatchLineType getType(int index) const { return lines[static_cast<size_t>(index)].type; }
+	Language getLanguage() const { return language; }
+	// Whether the line is code of a known language, after its "+", "-" or space
+	bool isHighlighted(int index) const;
+	// What the lines before it left open, in its side of the diff
+	SyntaxState getState(int index) const { return lines[static_cast<size_t>(index)].state; }
 	// The width of the longest line
 	int getColumnCount() const { return columnCount; }
 	// The memory that it takes
@@ -65,10 +76,14 @@ private:
 	{
 		uint32_t start;
 		uint32_t size : 24;
-		PatchLineType type;
+		PatchLineType type : 4;
+		SyntaxState state : 4;
 	};
+	// The cache of diffs is limited by its memory
+	static_assert(sizeof(Line) == 8);
 
 	std::string text;
 	std::vector<Line> lines;
 	int columnCount = 0;
+	Language language = Language::None;
 };

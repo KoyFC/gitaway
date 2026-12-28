@@ -7,7 +7,7 @@ A Nintendo 3DS homebrew app for checking and tweaking the code on your PC while 
 You can view the changes and the history of the repos of your PC on the 3DS, at home or away from it, and commit from it. The connection is encrypted with [Tailscale](https://tailscale.com), or with TLS in [the local network](docs/connection.md#local-network). A device can only read until you [let it write](docs/server.md#letting-a-device-commit).
 
 - **Server:** lists repos, changed files, diffs and past commits, and creates commits.
-- **3DS client:** shows them, with colors for the added and removed lines, and lets you choose what goes in a commit.
+- **3DS client:** shows them, with colors for the added and removed lines and for the syntax of the code, and lets you choose what goes in a commit.
 
 Editing files is not possible yet, and the only platform is the Nintendo 3DS ([roadmap](docs/roadmap.md)).
 

@@ -122,6 +122,10 @@ In a diff:
 
 (1) Only in a repo where the device [can commit](server.md#letting-a-device-commit).
 
+The code is colored by the name of the file: C and C++, C#, Java, Kotlin, JavaScript and TypeScript, Python, Go, Rust, shell, JSON, YAML, TOML, CSS, SQL, Makefile and CMake. Other files, such as HTML and Markdown, have no colors in their code.
+
+The colors are a guess from the lines of the diff: a comment or a long string that was opened before the shown part is not detected, so its lines look like code. The end of such a string can also look like the start of another one, and then the code after it has the color of a string.
+
 ## Committing
 
 Check the files that you want and press Y. The server first says if the repo allows a commit. Then the keyboard opens for the message, and you get a review. If a message was already kept for that repo, the review opens directly, and Y edits it:

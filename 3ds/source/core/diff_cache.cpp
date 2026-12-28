@@ -5,7 +5,7 @@
 
 void LoadedDiff::setContent(FileDiff newDiff, const std::string& newEtag)
 {
-	patch.set(std::move(newDiff.patch).value_or(""));
+	patch.set(std::move(newDiff.patch).value_or(""), getLanguage(newDiff.path));
 	newDiff.patch.reset();
 	diff = std::move(newDiff);
 	etag = newEtag;
