@@ -34,15 +34,11 @@ Not built yet. The idea is that one computer that is always on, such as a mini P
 
 ## Planned: a service with a web page
 
-The idea is to install the server once and set it up without editing files, as [Sunshine](https://github.com/LizardByte/Sunshine) does. Linux first. So far [the local page](#the-web-page) only shows things: changing them from it and installing the service are still to do.
+The idea is to install the server once and set it up without editing files, as [Sunshine](https://github.com/LizardByte/Sunshine) does. Linux first. [The local page](#the-web-page) already sets up the server: installing it as a service is still to do.
 
 1. **Start by itself:** a systemd service of the user, not of root, so that it uses the same git settings and keys.
-2. **A local web page:**
-   - The devices, with a switch to let each one commit, and another to revoke it.
-   - The folders, and in which repos each device can commit.
-   - The access from the local network, and the last commits made from a device.
-3. **Pairing with a PIN:** it already works from the terminal, with [`npm run pair`](#pairing-at-home). The page would reuse it, so that the PIN is typed there.
-4. **Maybe later:** a tray icon to see if it is running and open the page, and a package that does not need Node installed.
+2. **Pairing with a PIN from the page:** it works from the terminal, with [`npm run pair`](#pairing-at-home). The page would reuse it, so that the PIN is typed there.
+3. **Maybe later:** a tray icon to see if it is running and open the page, and a package that does not need Node installed.
 
 The web page can give write permission, so only the PC itself can open it. A computer without a screen needs another safe way in, still to be decided. A full native interface is not planned, as it would repeat the web page.
 
@@ -149,7 +145,7 @@ echo '{ "roots": ["/home/you/projects"], "devices": [] }' > ~/.config/gitaway/co
 chmod 600 ~/.config/gitaway/config.json
 ```
 
-A running server applies a change to `roots`, `devices` or `lan` on its own, within about a second. To revoke a key, delete its device from `devices`: its next request is refused.
+A running server applies a change to `roots`, `devices` or `lan` on its own, within about a second. To revoke a key, use **Revoke** in [the page](#the-web-page), or delete its device from `devices`: its next request is refused.
 
 If the file is not valid, or it is deleted, the server says so and keeps the previous one. **Deleting the file revokes nothing.**
 
@@ -159,7 +155,7 @@ The server listens on `127.0.0.1:8420`, so only the PC itself can reach it, unle
 
 ### Letting a device commit
 
-A new device can only read. To let it commit, say yes when `npm run pair` asks, or add `"write": true` to it:
+A new device can only read. To let it commit, say yes when `npm run pair` asks, use **Change permission** in [the page](#the-web-page), or add `"write": true` to it:
 
 ```json
 { "name": "3ds", "keyHash": "...", "write": true }
@@ -176,7 +172,7 @@ With `true` it applies to **every repo under `roots`**, also to the ones that ar
 - A repo that is not in the list, such as a new one, is read only.
 - Moving or renaming a repo takes its permission away.
 
-An empty list is the same as no `write`. To take the permission back, remove the repo from the list, or delete `write` (or set it to `false`). None of this needs a restart. Read [If you lose the console](#if-you-lose-the-console) before turning it on.
+An empty list is the same as no `write`. To take the permission back, choose **Read only** or uncheck the repo in the page, or edit the file: remove the repo from the list, or delete `write` (or set it to `false`). None of this needs a restart. Read [If you lose the console](#if-you-lose-the-console) before turning it on.
 
 ### History of commits
 
@@ -192,14 +188,18 @@ A running server has a page that only this PC can open. From `server/`:
 npm run page
 ```
 
-It opens your browser with a link that works once and for a minute. In a terminal it prints the link too, for a browser that can't read the file that opens it, as some sandboxed ones. For now the page only shows things, and changes nothing:
+It opens your browser with a link that works once and for a minute. In a terminal it prints the link too, for a browser that can't read the file that opens it, as some sandboxed ones. The page shows the server and changes its [config](#configuration):
 
-- The devices, and in which repos each one can commit.
-- The folders, with the repos found in each one. They are searched when the page opens, when the folders change and when you come back to its tab.
-- The local network: its address, what can't be opened, the network cards and the [firewall](#firewall) commands.
-- The last 50 [commits of your devices](#history-of-commits).
+| Part | What you see | What you can change |
+| --- | --- | --- |
+| Devices | In which repos each one can commit | **Change permission:** read only, every repo (it asks first) or only some. **Revoke:** its key stops working (it asks first) |
+| Folders | The repos found in each one. They are searched when the page opens, when the folders change and when you come back to its tab | Add a folder, with **Check** to see how many repos it has before, or remove one. No file of it is deleted |
+| Local network | Its address, what can't be opened and the [firewall](#firewall) commands | Turn it on in one of the network cards of this PC, or off |
+| Last commits | The last 50 [commits of your devices](#history-of-commits) | Nothing |
 
-If `config.json` is not valid, the page says so and shows what the server is still using.
+**Browse...** opens the window of your desktop to choose a folder. It needs zenity or kdialog: without them, or without a desktop, type the path, from `/` or `~`.
+
+A change is saved in `config.json` and applied at once, keeping what the page does not know. If the file changed since the page read it, nothing is saved: check it and try again. If the file is not valid, the page says so, shows what the server is still using and does not write over it.
 
 The page is on `127.0.0.1:8423`, whatever `GITAWAY_HOST` says. `GITAWAY_PAGE_PORT` changes the port, for the server and for `npm run page`. It needs `XDG_RUNTIME_DIR`, which a normal session has. Without it, or with the port in use, the server says so and runs without the page.
 
@@ -294,7 +294,7 @@ At home, the console can find your PC and connect to it directly. The connection
 
 #### Turn it on
 
-`npm run pair` does the first two steps. To do them by hand:
+`npm run pair` does the first two steps, and so does **Turn on** in [the page](#the-web-page). To do them by hand:
 
 1. Find the name of the network card of the PC, Wi-Fi or cable. It is the one with the address of your home network, such as `wlp3s0` with `192.168.1.20`:
 
@@ -312,7 +312,7 @@ At home, the console can find your PC and connect to it directly. The connection
    }
    ```
 
-   The server follows the card, not your home network: on a café, work or hotel Wi-Fi that gives the card a private address, it listens there too. On a PC that travels, delete `lan` if you don't want that.
+   The server follows the card, not your home network: on a café, work or hotel Wi-Fi that gives the card a private address, it listens there too. On a PC that travels, [turn it off](#turn-it-off) if you don't want that.
 3. A running server applies it on its own. It keeps listening on `127.0.0.1` for Tailscale, and it also prints:
 
    ```text
@@ -402,7 +402,7 @@ When the PC says `Paired`, the old key stops working, with no restart. By hand, 
 
 #### Turn it off
 
-Delete `lan` from `config.json`. A running server stops listening there on its own.
+Use **Turn off** in [the page](#the-web-page), or delete `lan` from `config.json`. A running server stops listening there on its own.
 
 ### Unencrypted connection (`allow_http`)
 
@@ -420,7 +420,7 @@ To move from it to the encrypted connection:
 
 The SD card has the keys of the device and the identity of the console, all unencrypted. Revoke them:
 
-1. First the keys: on **each computer** of `config.txt`, one by one, delete the device from `~/.config/gitaway/config.json`. A running server refuses its next request, with no restart. Delete only the device, not the file: without it, or with a mistake in it, the server keeps the previous one, and says `Keeping the previous config`. In your local network, this is the only step that stops the console.
+1. First the keys: on **each computer** of `config.txt`, one by one, press **Revoke** in [the page](#the-web-page), or delete the device from `~/.config/gitaway/config.json`. A running server refuses its next request, with no restart. Delete only the device, not the file: without it, or with a mistake in it, the server keeps the previous one, and says `Keeping the previous config`. In your local network, this is the only step that stops the console.
 2. Then, if it used Tailscale: in [Machines](https://console.tailscale.com/admin/machines), remove `gitaway-3ds`. It can't reach your computers through Tailscale any more.
 
 To use it again, or another console, delete `/3ds/gitaway/tailscale.state`, and [pair](#pairing-at-home) or repeat the steps with new keys.

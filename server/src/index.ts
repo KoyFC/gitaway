@@ -105,11 +105,12 @@ function applyConfig(next: Config, text: string): void {
 }
 
 // The local page, with its own app and its own port
-async function openPage(): Promise<void> {
+async function openPage(checkConfig: () => void): Promise<void> {
   const access = new PageAccess();
   const setupService = new SetupService({
     configPath,
     pcName: getPcName(hostname()),
+    checkConfig,
     getApplied: () => ({ config: { roots, devices: config.devices, ...(lan && { lan }) }, text: appliedText }),
     getLanProblems: () => lanProblems,
     locationRepository,
@@ -133,8 +134,8 @@ async function openPage(): Promise<void> {
 const server = createServer(app).listen(port, host, () => {
   console.log(`API listening on http://${host}:${port}`);
   openLan();
-  watchConfig(configPath, applyConfig, { text: configText });
-  void openPage();
+  const watcher = watchConfig(configPath, applyConfig, { text: configText });
+  void openPage(watcher.check);
 });
 server.on("error", (error: NodeJS.ErrnoException) => {
   if (error.code !== "EADDRINUSE") {

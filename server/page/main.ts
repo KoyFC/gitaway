@@ -3,28 +3,39 @@
 
 const SESSION_KEY = "session";
 const OPEN_AGAIN = "Open the page again with: npm run page";
+const CHECK_AGAIN = "The config changed. Check it and try again";
+const UNREACHABLE = "Can't reach gitaway. Is it running?";
 const POLL_MS = 2_000;
 const DATE_FORMAT: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
 
 // What the server answers
+type Write = boolean | string[];
+type Device = { id: string; name: string; write: Write };
 type State = {
+  revision: string;
   pcName: string;
   configProblem: string | null;
-  devices: { id: string; name: string; write: boolean | string[] }[];
+  devices: Device[];
   folders: { path: string; problem: string | null }[];
   lan: { interface: string; port: number; address: string | null; problems: string[] } | null;
   interfaces: { name: string; address: string }[];
   firewall: string | null;
+  canChooseFolder: boolean;
 };
 type Repo = { path: string; name: string; folder: string };
 type Commit = { date: string; device: string; repo: string; branch: string; hash: string; title: string };
+type Section = "devices" | "folders" | "lan";
 
 class SessionOver extends Error {}
 // The server answered, but with an error
-class ServerError extends Error {}
+class ServerError extends Error {
+  constructor(message: string, readonly code = "") {
+    super(message);
+  }
+}
 
-function byId(id: string): HTMLElement {
-  return document.getElementById(id)!;
+function byId<T extends HTMLElement = HTMLElement>(id: string): T {
+  return document.getElementById(id) as T;
 }
 
 function element(tag: string, content: string | Node[] = [], className = ""): HTMLElement {
@@ -36,6 +47,29 @@ function element(tag: string, content: string | Node[] = [], className = ""): HT
   }
   created.className = className;
   return created;
+}
+
+function button(text: string, onClick: (self: HTMLButtonElement) => void, className = ""): HTMLButtonElement {
+  const created = element("button", text, className) as HTMLButtonElement;
+  created.type = "button";
+  created.addEventListener("click", () => onClick(created));
+  return created;
+}
+
+// A radio or a checkbox with its text
+function choice(
+  type: "radio" | "checkbox",
+  name: string,
+  text: string,
+  checked: boolean,
+  onChange: (checked: boolean) => void,
+): HTMLElement {
+  const input = document.createElement("input");
+  input.type = type;
+  input.name = name;
+  input.checked = checked;
+  input.addEventListener("change", () => onChange(input.checked));
+  return element("label", [input, element("span", text)], "choice");
 }
 
 function list(rows: Node[][]): HTMLElement {
@@ -51,6 +85,10 @@ function setMessage(id: string, message: string): void {
   target.hidden = message === "";
 }
 
+function say(section: Section, message: string): void {
+  setMessage(`${section}-message`, message);
+}
+
 // What each part shows now, so that it is only drawn again when it changes and a
 // selection is not lost
 const drawn = new Map<string, string>();
@@ -63,31 +101,241 @@ function draw(id: string, data: unknown, build: () => Node[]): void {
   }
 }
 
+let current: State | null = null;
+let repos: Repo[] | null = null;
+// The folders that the repos were looked for in, or null to look again
+let searched: string | null = null;
+let commits: Commit[] = [];
+// Counts the changes made from the page, so that an answer that was asked before one is
+// not shown after it
+let edits = 0;
+
+// The permission of a device while it is being changed. The devices are not drawn again
+// meanwhile, so that nothing of what is chosen is lost.
+let editing: { id: string; revision: string; mode: "none" | "all" | "some"; paths: Set<string> } | null = null;
+// While a button of the devices waits for the user or the server
+let isDevicesBusy = false;
+let chosenCard = "";
+
+function render(state: State): void {
+  current = state;
+  byId("pc").textContent = state.pcName;
+  setMessage("problem", state.configProblem ?? "");
+  drawDevices(state);
+  drawFolders(state);
+  drawLan(state);
+  byId("choose-folder").hidden = !state.canChooseFolder;
+  byId("content").hidden = false;
+}
+
+function describeWrite(write: Write): Node[] {
+  if (Array.isArray(write)) {
+    return [element("p", "Can commit only in:", "muted"), list(write.map((path) => [element("span", path)]))];
+  }
+  return [element("p", write ? "Can commit in every repo, also in new ones" : "Read only", "muted")];
+}
+
 function drawDevices({ devices }: State): void {
-  draw("devices", devices, () => {
+  // A form or a question is open over what is shown
+  if (editing || isDevicesBusy) {
+    return;
+  }
+  draw("devices", [devices, repos === null], () => {
     if (devices.length === 0) {
       return [element("p", "No devices yet. Add one with: npm run pair", "muted")];
     }
-    return [list(devices.map(({ name, write }) => {
-      const row = [element("p", name, "name")];
-      if (Array.isArray(write)) {
-        row.push(element("p", "Can commit only in:", "muted"), list(write.map((path) => [element("span", path)])));
-      } else {
-        row.push(element("p", write ? "Can commit in every repo, also in new ones" : "Read only", "muted"));
-      }
-      return row;
-    }))];
+    return [list(devices.map((device) => buildDevice(device)))];
   });
 }
 
-// repos is null while they are looked for
-function drawFolders({ folders }: State, repos: Repo[] | null): void {
+function buildDevice(device: Device): Node[] {
+  const change = button("Change permission", () => openEditor(device));
+  change.dataset.device = device.id;
+  // The repos are the choices of its form
+  change.disabled = repos === null;
+  const revoke = button("Revoke", (self) => void revokeDevice(device, self), "danger");
+  return [
+    element("p", device.name, "name"),
+    ...describeWrite(device.write),
+    element("div", [change, revoke], "actions"),
+  ];
+}
+
+// Draws the devices again, with the form of the one that is being changed
+function redrawDevices(): void {
+  drawn.delete("devices");
+  if (!current) {
+    return;
+  }
+  const device = editing && current.devices.find(({ id }) => id === editing!.id);
+  if (!device) {
+    editing = null;
+    drawDevices(current);
+    return;
+  }
+  byId("devices").replaceChildren(list(current.devices.map((other) =>
+    other.id === device.id ? buildEditor(device) : buildDevice(other))));
+  // Only one form at a time
+  for (const other of byId("devices").querySelectorAll<HTMLButtonElement>("li > .actions > button")) {
+    other.disabled = true;
+  }
+}
+
+function focusDevice(id: string): void {
+  const target = byId("devices").querySelector<HTMLElement>(`[data-device="${CSS.escape(id)}"]`);
+  (target ?? byId("devices-title")).focus();
+}
+
+function openEditor({ id, write }: Device): void {
+  say("devices", "");
+  editing = {
+    id,
+    revision: current!.revision,
+    mode: write === true ? "all" : write === false ? "none" : "some",
+    paths: new Set(Array.isArray(write) ? write : []),
+  };
+  redrawDevices();
+  byId("devices").querySelector<HTMLInputElement>("input:checked")?.focus();
+}
+
+function closeEditor(): void {
+  const { id } = editing!;
+  editing = null;
+  redrawDevices();
+  focusDevice(id);
+}
+
+// The repos that can be in the list, and those that are in it but are not found now
+function buildRepoChoices(paths: Set<string>, listed: Write): Node[] {
+  const found = new Map((repos ?? []).map(({ path, name }) => [path, name]));
+  const gone = (Array.isArray(listed) ? listed : []).filter((path) => !found.has(path));
+  const all = [
+    ...[...found].map(([path, name]) => [path, `${name} (${path})`] as const),
+    ...gone.map((path) => [path, `${path} (not found now)`] as const),
+  ];
+  if (all.length === 0) {
+    return [element("p", "No repos found. Add a folder below first", "muted")];
+  }
+  return all.map(([path, text]) => choice("checkbox", "repo", text, paths.has(path), (checked) => {
+    if (checked) {
+      paths.add(path);
+    } else {
+      paths.delete(path);
+    }
+  }));
+}
+
+function buildEditor(device: Device): Node[] {
+  const edit = editing!;
+  const some = element("div", buildRepoChoices(edit.paths, device.write), "indented");
+  some.hidden = edit.mode !== "some";
+  const mode = (value: typeof edit.mode, text: string) => choice("radio", "mode", text, edit.mode === value, () => {
+    edit.mode = value;
+    some.hidden = value !== "some";
+  });
+
+  const fields = document.createElement("fieldset");
+  const legend = element("legend", `What ${device.name} can do`, "muted");
+  const save = element("button", "Save") as HTMLButtonElement;
+  save.type = "submit";
+  fields.append(
+    legend,
+    mode("none", "Read only"),
+    mode("all", "Every repo, also new ones"),
+    mode("some", "Only these repos"),
+    some,
+    element("div", [save, button("Cancel", closeEditor)], "actions"),
+  );
+  const form = document.createElement("form");
+  form.append(fields);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void saveWrite(device, fields, save);
+  });
+  return [element("p", device.name, "name"), ...describeWrite(device.write), form];
+}
+
+async function saveWrite(device: Device, fields: HTMLFieldSetElement, save: HTMLButtonElement): Promise<void> {
+  const edit = editing!;
+  say("devices", "");
+  if (edit.mode === "all" && device.write !== true && !(await confirmAction(
+    `Let ${device.name} commit in every repo?`,
+    `${device.name} will be able to create commits, with your name, in every repo of your folders, `
+      + "also in the ones that you add later.",
+    "Allow every repo",
+    save,
+  ))) {
+    return;
+  }
+  const write = edit.mode === "some" ? [...edit.paths] : edit.mode === "all";
+  fields.disabled = true;
+  const state = await change("devices", "devices/write", { revision: edit.revision, id: edit.id, write });
+  fields.disabled = false;
+  if (state) {
+    editing = null;
+    render(state);
+    redrawDevices();
+    focusDevice(edit.id);
+  } else if (editing === edit && current) {
+    // What was chosen stays, to try again over what there is now
+    edit.revision = current.revision;
+    redrawDevices();
+  }
+}
+
+async function revokeDevice(device: Device, opener: HTMLButtonElement): Promise<void> {
+  const { revision } = current!;
+  say("devices", "");
+  isDevicesBusy = true;
+  let state: State | undefined;
+  if (await confirmAction(
+    `Revoke ${device.name}?`,
+    `${device.name} stops having access at once. To connect again it has to be paired again.`,
+    `Revoke ${device.name}`,
+    opener,
+  )) {
+    // None of them while this one is on its way
+    const buttons = [...byId("devices").querySelectorAll("button")].filter((other) => !other.disabled);
+    buttons.forEach((other) => (other.disabled = true));
+    state = await change("devices", "devices/remove", { revision, id: device.id });
+    buttons.forEach((other) => (other.disabled = false));
+  }
+  isDevicesBusy = false;
+  if (state) {
+    drawn.delete("devices");
+    render(state);
+    byId("devices-title").focus();
+  } else if (current) {
+    drawDevices(current);
+    // It can have been drawn again, over what there is now
+    (opener.isConnected ? opener : byId("devices-title")).focus();
+  }
+}
+
+// A question before something that can't be undone or that gives more access
+function confirmAction(title: string, text: string, action: string, opener: HTMLElement): Promise<boolean> {
+  const dialog = byId<HTMLDialogElement>("confirm");
+  byId("confirm-title").textContent = title;
+  byId("confirm-text").textContent = text;
+  byId("confirm-yes").textContent = action;
+  // Escape closes it without a value
+  dialog.returnValue = "";
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => {
+      opener.focus();
+      resolve(dialog.returnValue === "yes");
+    }, { once: true });
+  });
+}
+
+function drawFolders({ folders }: State): void {
   draw("folders", [folders, repos], () => {
     if (folders.length === 0) {
-      return [element("p", "No folders yet. Run npm run pair, or add them to roots in config.json", "muted")];
+      return [element("p", "No folders yet. Add one below", "muted")];
     }
     return [list(folders.map(({ path, problem }) => {
-      const row = [element("p", path, "name")];
+      const row: Node[] = [element("p", path, "name")];
       const found = repos?.filter((repo) => repo.folder === path);
       if (problem !== null) {
         row.push(element("p", `${problem}. It is searched again once it is there`, "warning"));
@@ -98,32 +346,176 @@ function drawFolders({ folders }: State, repos: Repo[] | null): void {
       } else {
         row.push(list(found.map((repo) => [element("span", repo.name)])));
       }
+      const remove = button("Remove from gitaway", (self) => void removeFolder(path, self), "danger");
+      row.push(element("div", [remove], "actions"));
       return row;
     }))];
   });
 }
 
+async function removeFolder(path: string, self: HTMLButtonElement): Promise<void> {
+  say("folders", "");
+  self.disabled = true;
+  const state = await change("folders", "folders/remove", { revision: current!.revision, path });
+  self.disabled = false;
+  if (state) {
+    render(state);
+    byId("folders-title").focus();
+  }
+}
+
+// The folder that was checked and waits to be added
+let found: { path: string; revision: string } | null = null;
+
+function showFound(path: string, count: number): void {
+  found = { path, revision: current!.revision };
+  const repoText = count === 1 ? "1 repo" : `${count} repos`;
+  byId("found-text").textContent = `Found ${repoText} in ${path}`;
+  byId("found").hidden = false;
+}
+
+function hideFound(): void {
+  found = null;
+  byId("found").hidden = true;
+}
+
+// Disables the controls while their request runs
+async function whileBusy(controls: string[], run: () => Promise<void>): Promise<void> {
+  const elements = controls.map((id) => byId<HTMLInputElement>(id));
+  const buttons = [...byId("add-folder").querySelectorAll<HTMLButtonElement>("button")];
+  const all = [...new Set<HTMLInputElement | HTMLButtonElement>([...elements, ...buttons])];
+  all.forEach((control) => (control.disabled = true));
+  try {
+    await run();
+  } finally {
+    all.forEach((control) => (control.disabled = false));
+  }
+}
+
+async function checkFolder(): Promise<void> {
+  const input = byId<HTMLInputElement>("folder-path");
+  hideFound();
+  say("folders", "");
+  await whileBusy(["folder-path"], async () => {
+    try {
+      const { path, repos: count } = await post<{ path: string; repos: number }>("folders/check", { path: input.value });
+      showFound(path, count);
+    } catch (error) {
+      fail("folders", error);
+    }
+  });
+  if (found) {
+    byId("add-found").focus();
+  } else {
+    input.focus();
+  }
+}
+
+async function chooseFolder(): Promise<void> {
+  const input = byId<HTMLInputElement>("folder-path");
+  say("folders", "Choose the folder in the window that opens on this PC");
+  let isChosen = false;
+  await whileBusy(["folder-path"], async () => {
+    try {
+      const { path } = await post<{ path: string | null }>("folders/choose", {});
+      say("folders", "");
+      if (path !== null) {
+        input.value = path;
+        isChosen = true;
+      }
+    } catch (error) {
+      fail("folders", error);
+    }
+  });
+  if (isChosen) {
+    await checkFolder();
+  } else {
+    byId("choose-folder").focus();
+  }
+}
+
+async function addFound(): Promise<void> {
+  const folder = found!;
+  say("folders", "");
+  let state: State | undefined;
+  await whileBusy(["folder-path"], async () => {
+    state = await change("folders", "folders/add", folder);
+  });
+  if (state) {
+    hideFound();
+    byId<HTMLInputElement>("folder-path").value = "";
+    render(state);
+    byId("folder-path").focus();
+  } else if (current) {
+    folder.revision = current.revision;
+  }
+}
+
 function drawLan({ lan, interfaces, firewall }: State): void {
+  // Not while a card is being chosen
+  if (byId("lan").querySelector("select:focus")) {
+    return;
+  }
   draw("lan", [lan, interfaces, firewall], () => {
-    const cards = interfaces.map(({ name, address }) => `${name} (${address})`).join(", ");
     const parts: Node[] = [];
     if (lan === null) {
-      parts.push(element("p", "Off. To turn it on, run: npm run pair"));
+      parts.push(element("p", "Off", "muted"), ...buildLanOn(interfaces));
     } else {
       parts.push(element("p", lan.address === null
         ? `Waiting for ${lan.interface} to have a private IPv4 address`
         : `On, through ${lan.interface}: ${lan.address}, TCP port ${lan.port}`));
       parts.push(...lan.problems.map((problem) => element("p", problem, "warning")));
+      parts.push(element("div", [button("Turn off", (self) => void setLan(null, self))], "actions"));
     }
-    parts.push(element("p", `Network cards of this PC: ${cards || "none with a private address"}`, "muted"));
     if (firewall !== null) {
-      parts.push(element("p", "If the firewall blocks a device, run this in a terminal:", "muted"), element("pre", firewall));
+      const copy = button("Copy", () => {
+        navigator.clipboard.writeText(firewall).then(
+          () => (copy.textContent = "Copied"),
+          () => say("lan", "Can't copy. Select the commands and copy them"),
+        );
+      });
+      parts.push(
+        element("p", "If the firewall blocks a device, run this in a terminal:", "muted"),
+        element("pre", firewall),
+        element("div", [copy], "actions"),
+      );
     }
     return parts;
   });
 }
 
-function drawCommits(commits: Commit[]): void {
+function buildLanOn(interfaces: State["interfaces"]): Node[] {
+  if (interfaces.length === 0) {
+    return [element("p", "No network card has a private address. Connect this PC to your network first", "muted")];
+  }
+  const select = document.createElement("select");
+  for (const { name, address } of interfaces) {
+    select.add(new Option(`${name} (${address})`, name));
+  }
+  if (interfaces.some(({ name }) => name === chosenCard)) {
+    select.value = chosenCard;
+  }
+  select.addEventListener("change", () => (chosenCard = select.value));
+  return [
+    element("label", [element("span", "Network card, the one in the network of your devices"), select]),
+    element("p", "The server answers on any private network that this card joins, such as the Wi-Fi of a café "
+      + "or of work, and not only at home. The firewall may block it.", "muted"),
+    element("div", [button("Turn on", (self) => void setLan(select.value, self))], "actions"),
+  ];
+}
+
+async function setLan(card: string | null, self: HTMLButtonElement): Promise<void> {
+  say("lan", "");
+  self.disabled = true;
+  const state = await change("lan", "lan", { revision: current!.revision, interface: card });
+  self.disabled = false;
+  if (state) {
+    render(state);
+    byId("lan-title").focus();
+  }
+}
+
+function drawCommits(): void {
   draw("commits", commits, () => {
     if (commits.length === 0) {
       return [element("p", "No commits from a device yet. They show here once a device makes one", "muted")];
@@ -155,24 +547,97 @@ async function openSession(code: string): Promise<void> {
   }
 }
 
-async function get<T>(path: string): Promise<T> {
+// A request with the session. With a body, it is a POST.
+async function send<T>(path: string, body?: unknown): Promise<T> {
   const token = sessionStorage.getItem(SESSION_KEY);
   if (token === null) {
     throw new SessionOver();
   }
-  const res = await fetch(`/page/api/${path}`, { headers: { Authorization: `Bearer ${token}` } });
+  const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+  const init: RequestInit = { headers };
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    init.method = "POST";
+    init.body = JSON.stringify(body);
+  }
+  const res = await fetch(`/page/api/${path}`, init);
   if (res.status === 401) {
     throw new SessionOver();
   }
   if (!res.ok) {
-    throw new ServerError(`The answer was ${res.status}`);
+    const { message, code } = (await res.json().catch(() => ({}))) as { message?: string; code?: string };
+    throw new ServerError(message ?? `The answer was ${res.status}`, code);
   }
   return (await res.json()) as T;
 }
 
-let repos: Repo[] | null = null;
-// The folders that the repos were looked for in, or null to look again
-let searched: string | null = null;
+function post<T>(path: string, body: unknown): Promise<T> {
+  return send<T>(path, body);
+}
+
+// A change to the config. Returns the new state, or undefined if it could not be made, which
+// is said in its section.
+async function change(section: Section, path: string, body: unknown): Promise<State | undefined> {
+  edits++;
+  try {
+    return await post<State>(path, body);
+  } catch (error) {
+    if (error instanceof ServerError && error.code === "config-changed") {
+      say(section, CHECK_AGAIN);
+      // If it fails, the next poll says why
+      await refresh().catch(() => {});
+    } else {
+      fail(section, error);
+    }
+  } finally {
+    edits++;
+  }
+}
+
+function fail(section: Section, error: unknown): void {
+  if (error instanceof SessionOver) {
+    endSession();
+  } else {
+    say(section, error instanceof ServerError ? error.message : UNREACHABLE);
+  }
+}
+
+function endSession(): void {
+  isOver = true;
+  clearTimeout(timer);
+  sessionStorage.removeItem(SESSION_KEY);
+  byId<HTMLDialogElement>("confirm").close();
+  byId("content").hidden = true;
+  setMessage("problem", "");
+  setMessage("notice", OPEN_AGAIN);
+}
+
+// Shows what there is now
+async function refresh(): Promise<void> {
+  const at = edits;
+  const state = await send<State>("state");
+  if (at !== edits) {
+    return;
+  }
+  const folders = JSON.stringify(state.folders);
+  // The repos of the old folders say nothing about the new ones
+  if (searched !== null && folders !== searched) {
+    repos = null;
+    searched = null;
+  }
+  render(state);
+  // Looking for them walks the disk, so only when the folders change
+  if (folders !== searched) {
+    const answer = await send<{ repos: Repo[] }>("repos");
+    if (at !== edits) {
+      return;
+    }
+    repos = answer.repos;
+    searched = folders;
+    render(state);
+  }
+}
+
 let timer: number | undefined;
 let isBusy = false;
 let isOver = false;
@@ -185,38 +650,18 @@ async function poll(): Promise<void> {
   }
   isBusy = true;
   try {
-    const state = await get<State>("state");
-    byId("pc").textContent = state.pcName;
-    setMessage("problem", state.configProblem ?? "");
-    drawDevices(state);
-    const folders = JSON.stringify(state.folders);
-    // The repos of the old folders say nothing about the new ones
-    if (searched !== null && folders !== searched) {
-      repos = null;
-    }
-    drawFolders(state, repos);
-    drawLan(state);
-    byId("content").hidden = false;
-    // Looking for them walks the disk, so only when the folders change
-    if (folders !== searched) {
-      repos = (await get<{ repos: Repo[] }>("repos")).repos;
-      searched = folders;
-      drawFolders(state, repos);
-    }
+    await refresh();
     // The last one, so that a history that can't be read leaves the rest
-    drawCommits((await get<{ commits: Commit[] }>("commits")).commits);
+    commits = (await send<{ commits: Commit[] }>("commits")).commits;
+    drawCommits();
     setMessage("notice", "");
   } catch (error) {
     if (error instanceof SessionOver) {
-      isOver = true;
-      sessionStorage.removeItem(SESSION_KEY);
-      byId("content").hidden = true;
-      setMessage("problem", "");
-      setMessage("notice", OPEN_AGAIN);
+      endSession();
     } else {
       setMessage("notice", error instanceof ServerError
         ? "gitaway answered with an error. Its log says why"
-        : "Can't reach gitaway. Is it running?");
+        : UNREACHABLE);
     }
   } finally {
     isBusy = false;
@@ -227,11 +672,21 @@ async function poll(): Promise<void> {
   }
 }
 
-async function start(): Promise<void> {
-  const code = takeCode();
-  if (code !== null) {
-    await openSession(code);
-  }
+function listen(): void {
+  byId("add-folder").addEventListener("submit", (event) => {
+    event.preventDefault();
+    void checkFolder();
+  });
+  byId("folder-path").addEventListener("input", hideFound);
+  byId("choose-folder").addEventListener("click", () => void chooseFolder());
+  byId("add-found").addEventListener("click", () => void addFound());
+  byId("discard-found").addEventListener("click", () => {
+    hideFound();
+    byId("folder-path").focus();
+  });
+  const dialog = byId<HTMLDialogElement>("confirm");
+  byId("confirm-yes").addEventListener("click", () => dialog.close("yes"));
+  byId("confirm-no").addEventListener("click", () => dialog.close());
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
       // There can be new repos since the tab was last seen
@@ -239,10 +694,18 @@ async function start(): Promise<void> {
       void poll();
     }
   });
+}
+
+async function start(): Promise<void> {
+  const code = takeCode();
+  if (code !== null) {
+    await openSession(code);
+  }
+  listen();
   await poll();
 }
 
 // A new link pasted in this tab only changes the fragment, which loads nothing
 window.addEventListener("hashchange", () => location.reload());
 
-start().catch(() => setMessage("notice", "Can't reach gitaway. Is it running?"));
+start().catch(() => setMessage("notice", UNREACHABLE));

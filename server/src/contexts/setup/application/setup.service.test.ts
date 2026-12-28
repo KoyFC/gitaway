@@ -48,6 +48,8 @@ async function start(t: TestContext, name: string, config: object, options: Part
     configPath,
     pcName: "My PC",
     getApplied: () => applied,
+    checkConfig: () => {},
+    folderDialog: { isAvailable: () => false, choose: async () => ({ status: "unavailable" }) },
     getLanProblems: () => ["A problem"],
     locationRepository: new RepoLocationFilesystemRepository(applied.config.roots),
     commitRepository,
@@ -116,6 +118,7 @@ test("the state has what the server uses, without the hashes of the keys", async
     ],
     lan: { interface: "test0", port: 8421, address: "192.168.1.20", problems: ["A problem"] },
     interfaces: [{ name: "test0", address: "192.168.1.20" }],
+    canChooseFolder: false,
   });
   assert.deepEqual(devices.map(({ id, ...device }: { id: string }) => device), [
     { name: "3ds", write: true },

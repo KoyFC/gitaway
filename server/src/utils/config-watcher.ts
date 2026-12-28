@@ -42,9 +42,19 @@ export function updateDevices(current: Device[], next: Device[]): void {
   current.splice(0, current.length, ...devices);
 }
 
-// Calls onChange when the file has a new config, with its text, and returns how to stop. The text is compared
+export type ConfigWatcher = {
+  stop: () => void;
+  // Applies now a change that was just written, rather than in the next interval
+  check: () => void;
+};
+
+// Calls onChange when the file has a new config, with its text. The text is compared
 // in each interval, because fs.watch loses a file that is replaced with a rename.
-export function watchConfig(path: string, onChange: (config: Config, text: string) => void, options: WatchOptions = {}): () => void {
+export function watchConfig(
+  path: string,
+  onChange: (config: Config, text: string) => void,
+  options: WatchOptions = {},
+): ConfigWatcher {
   const { intervalMs = INTERVAL_MS, log = console.log } = options;
   // Null if there is no file, and an error message if it can't be read
   function read(): { text: string | null; problem?: string } {
@@ -58,7 +68,7 @@ export function watchConfig(path: string, onChange: (config: Config, text: strin
   }
 
   let last = options.text === undefined ? read().text : options.text;
-  const timer = setInterval(() => {
+  function check(): void {
     const { text, problem } = read();
     // So a problem is only said once
     if (text === last) {
@@ -77,7 +87,9 @@ export function watchConfig(path: string, onChange: (config: Config, text: strin
       return;
     }
     onChange(config, text!);
-  }, intervalMs).unref();
+  }
 
-  return () => clearInterval(timer);
+  const timer = setInterval(check, intervalMs).unref();
+
+  return { stop: () => clearInterval(timer), check };
 }

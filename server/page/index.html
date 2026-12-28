@@ -17,15 +17,34 @@
     <p id="problem" class="box warning" role="alert" hidden></p>
     <div id="content" hidden>
       <section aria-labelledby="devices-title">
-        <h2 id="devices-title">Devices</h2>
+        <h2 id="devices-title" tabindex="-1">Devices</h2>
+        <p id="devices-message" class="message" role="alert" hidden></p>
         <div id="devices"></div>
       </section>
       <section aria-labelledby="folders-title">
-        <h2 id="folders-title">Folders</h2>
+        <h2 id="folders-title" tabindex="-1">Folders</h2>
+        <p id="folders-message" class="message" role="alert" hidden></p>
         <div id="folders"></div>
+        <!-- Outside of what is drawn again, so that what is typed stays -->
+        <form id="add-folder" class="box">
+          <label for="folder-path">Add a folder with repos</label>
+          <input id="folder-path" type="text" autocomplete="off" spellcheck="false" required placeholder="~/projects">
+          <div class="actions">
+            <button type="submit">Check</button>
+            <button type="button" id="choose-folder" hidden>Browse...</button>
+          </div>
+          <div id="found" hidden>
+            <p id="found-text" role="status"></p>
+            <div class="actions">
+              <button type="button" id="add-found">Add folder</button>
+              <button type="button" id="discard-found">Cancel</button>
+            </div>
+          </div>
+        </form>
       </section>
       <section aria-labelledby="lan-title">
-        <h2 id="lan-title">Local network</h2>
+        <h2 id="lan-title" tabindex="-1">Local network</h2>
+        <p id="lan-message" class="message" role="alert" hidden></p>
         <div id="lan"></div>
       </section>
       <section aria-labelledby="commits-title">
@@ -34,6 +53,14 @@
       </section>
     </div>
   </main>
+  <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-text"></p>
+    <div class="actions">
+      <button type="button" id="confirm-no" autofocus>Cancel</button>
+      <button type="button" id="confirm-yes" class="danger"></button>
+    </div>
+  </dialog>
   <noscript><p>This page needs JavaScript.</p></noscript>
 </body>
 </html>

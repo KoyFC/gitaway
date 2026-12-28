@@ -36,14 +36,16 @@ export function sendRaw(url: string, request: string): Promise<string> {
 }
 
 // The whole API on a free port, with one device
-export async function startTestServer(roots: string[], gitRunner = new GitRunner(), { write = false, onCommit }: {
+export async function startTestServer(roots: string[], gitRunner = new GitRunner(), { write = false, onCommit, devices }: {
   write?: boolean | string[];
   onCommit?: (commit: DeviceCommit) => void;
+  // Instead of its own, so that a test can change them as the server does
+  devices?: Device[];
 } = {}) {
   const key = generateDeviceKey();
   // Returned, so that a test can change what it can do
   const device: Device = { name: "3ds", keyHash: hashDeviceKey(key), ...(write && { write }) };
-  const authenticator = new DeviceAuthenticator([
+  const authenticator = new DeviceAuthenticator(devices ?? [
     { name: "other", keyHash: hashDeviceKey(generateDeviceKey()) },
     device,
   ]);

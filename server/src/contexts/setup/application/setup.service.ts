@@ -1,14 +1,18 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
-import { type NetworkInterfaceInfo, networkInterfaces } from "node:os";
+import { homedir, type NetworkInterfaceInfo, networkInterfaces } from "node:os";
+import { isAbsolute, resolve } from "node:path";
 import type { Device } from "#contexts/devices/domain/device.entity.js";
 import type { DeviceCommit } from "#contexts/repos/domain/device-commit.entity.js";
 import type { DeviceCommitRepository } from "#contexts/repos/infrastructure/device-commit.repository.contract.js";
+import { RepoLocationFilesystemRepository } from "#contexts/repos/infrastructure/repo-location.filesystem.repository.js";
 import type { RepoLocationRepository } from "#contexts/repos/infrastructure/repo-location.repository.contract.js";
-import { type Config, parseConfig, readConfigText } from "#utils/config.js";
+import { type Config, parseConfig, readConfigText, writeConfig } from "#utils/config.js";
+import { createFolderDialog, type FolderDialog } from "#utils/folder-dialog.js";
+import { HttpError } from "#utils/http-error.js";
 import { LAN_PORT } from "#utils/lan-server.js";
 import { findLanInterfaces, getNetworkCidr, getPrivateNetworks } from "#utils/network.js";
-import { findFirewall, type Firewall, getFirewallHint } from "#utils/pair-setup.js";
+import { expandHome, findFirewall, type Firewall, getFirewallHint } from "#utils/pair-setup.js";
 
 const COMMITS_SHOWN = 50;
 
@@ -17,12 +21,15 @@ export type SetupOptions = {
   pcName: string;
   // What the server is using now, with the text of the file that it took it from
   getApplied: () => { config: Config; text: string | null };
+  // Applies what was just written to the config file
+  checkConfig: () => void;
   getLanProblems: () => string[];
   locationRepository: RepoLocationRepository;
   commitRepository: DeviceCommitRepository;
   getInterfaces?: () => NodeJS.Dict<NetworkInterfaceInfo[]>;
   isPhysical?: (name: string) => boolean;
   findFirewall?: () => Firewall | undefined;
+  folderDialog?: FolderDialog;
 };
 
 export type SetupState = {
@@ -37,13 +44,15 @@ export type SetupState = {
   interfaces: { name: string; address: string }[];
   // The commands that open the ports, if the local network is on
   firewall: string | null;
+  // Whether there is a program that shows the folders of this PC
+  canChooseFolder: boolean;
 };
 
 export type SetupRepos = {
   repos: { path: string; name: string; folder: string }[];
 };
 
-// What the local page reads. Every field that goes out is copied by name, so that nothing
+// What the local page reads and changes. Every field that goes out is copied by name, so that nothing
 // else of the config, such as the hashes of the keys, can leave the server.
 export class SetupService {
   // New in each run, so that ids and revisions say nothing about what they come from
@@ -52,30 +61,139 @@ export class SetupService {
   private firewall: { name: Firewall | undefined } | undefined;
   // Shared by the requests that arrive while it goes on
   private search: Promise<SetupRepos> | undefined;
+  // One of each at a time, as they can take long
+  private isChecking = false;
+  private isChoosing = false;
+  private folderDialog: FolderDialog;
 
-  constructor(private options: SetupOptions) {}
+  constructor(private options: SetupOptions) {
+    this.folderDialog = options.folderDialog ?? createFolderDialog();
+  }
 
   getState(): SetupState {
     const { pcName, getApplied } = this.options;
     const { config, text } = getApplied();
-    const getInterfaces = this.options.getInterfaces ?? networkInterfaces;
-    const isPhysical = this.options.isPhysical ?? ((name: string) => existsSync(`/sys/class/net/${name}/device`));
-    const interfaces = getInterfaces();
+    const interfaces = this.getInterfaces();
 
     return {
-      revision: this.sign("revision", text === null ? "no file" : `file\0${text}`),
+      revision: this.getRevision(text),
       pcName,
       configProblem: this.getConfigProblem(text),
       devices: config.devices.map((device, i) => ({
-        id: this.sign("device", `${i}\0${device.keyHash}`),
+        id: this.getDeviceId(device, i),
         name: device.name,
         write: getWrite(device),
       })),
       folders: config.roots.map((path) => ({ path, problem: getFolderProblem(path) })),
       ...this.getLan(config, interfaces),
-      interfaces: findLanInterfaces(interfaces, isPhysical)
-        .map(({ name, network }) => ({ name, address: network.address })),
+      interfaces: this.findCards(interfaces).map(({ name, network }) => ({ name, address: network.address })),
+      canChooseFolder: this.folderDialog.isAvailable(),
     };
+  }
+
+  // The permission of a device: false, true or the paths of some repos
+  async setWrite(revision: unknown, id: unknown, write: unknown): Promise<void> {
+    if (typeof write !== "boolean" && !(Array.isArray(write) && write.every((path) => typeof path === "string"))) {
+      throw invalidRequest("write must be true, false or a list of paths");
+    }
+    const paths = Array.isArray(write) ? [...new Set<string>(write)] : [];
+    // Looked for before reading the file, as nothing slow can go between that and writing it
+    const found = paths.length > 0 ? (await this.getRepos()).repos.map(({ path }) => path) : [];
+
+    this.edit(revision, (config) => {
+      const at = this.findDevice(config, id);
+      const { write: old, ...device } = config.devices[at]!;
+      const known = new Set([...found, ...(Array.isArray(old) ? old : [])]);
+      if (!paths.every((path) => known.has(path))) {
+        throw new HttpError(400, "Only repos of your folders can be in the list", "unknown-repo");
+      }
+      // Without the field, rather than with false or an empty list
+      const next = write === true || paths.length > 0 ? { ...device, write: write === true ? true : paths } : device;
+      return { ...config, devices: config.devices.map((other, i) => (i === at ? next : other)) };
+    });
+  }
+
+  removeDevice(revision: unknown, id: unknown): void {
+    this.edit(revision, (config) => {
+      const at = this.findDevice(config, id);
+      return { ...config, devices: config.devices.filter((_, i) => i !== at) };
+    });
+  }
+
+  // What a folder has, before adding it
+  async checkFolder(path: unknown): Promise<{ path: string; repos: number }> {
+    const folder = getFolder(path);
+    if (this.isChecking) {
+      throw new HttpError(409, "Another folder is being checked. Try again in a moment", "busy");
+    }
+    this.isChecking = true;
+    try {
+      const repos = await new RepoLocationFilesystemRepository([folder]).findAll();
+      return { path: folder, repos: repos.length };
+    } finally {
+      this.isChecking = false;
+    }
+  }
+
+  addFolder(revision: unknown, path: unknown): void {
+    const folder = getFolder(path);
+    this.edit(revision, (config) => {
+      if (config.roots.some((root) => resolve(root) === folder)) {
+        throw new HttpError(409, "That folder is already there", "folder-exists");
+      }
+      return { ...config, roots: [...config.roots, folder] };
+    });
+  }
+
+  // As it is written in the file, so that one that is gone can be removed too
+  removeFolder(revision: unknown, path: unknown): void {
+    this.edit(revision, (config) => {
+      if (typeof path !== "string" || !config.roots.includes(path)) {
+        throw new HttpError(404, "That folder is not in the config", "unknown-folder");
+      }
+      return { ...config, roots: config.roots.filter((root) => root !== path) };
+    });
+  }
+
+  // null if the user cancels
+  async chooseFolder(signal: AbortSignal): Promise<{ path: string | null }> {
+    if (this.isChoosing) {
+      throw new HttpError(409, "A window to choose a folder is already open", "busy");
+    }
+    this.isChoosing = true;
+    try {
+      const result = await this.folderDialog.choose(signal);
+      if (result.status === "unavailable") {
+        throw new HttpError(409, "Can't open a window here. Type the path instead", "no-dialog");
+      }
+      if (result.status === "failed") {
+        throw new HttpError(500, "The window to choose a folder failed. Type the path instead", "dialog-failed");
+      }
+      return { path: result.path };
+    } finally {
+      this.isChoosing = false;
+    }
+  }
+
+  // null turns the local network off
+  setLan(revision: unknown, card: unknown): void {
+    if (card !== null && typeof card !== "string") {
+      throw invalidRequest("interface must be the name of a network card, or null");
+    }
+    this.edit(revision, (config) => {
+      const { lan, ...rest } = config;
+      if (card === null) {
+        return rest;
+      }
+      // Its port and anything else stay with the same card
+      if (lan?.interface === card) {
+        return config;
+      }
+      if (!this.findCards(this.getInterfaces()).some(({ name }) => name === card)) {
+        throw new HttpError(400, "That network card has no private IPv4 address", "unknown-interface");
+      }
+      return { ...rest, lan: { interface: card } };
+    });
   }
 
   // It walks the folders, so the page only asks for it now and then
@@ -90,6 +208,63 @@ export class SetupService {
     const commits = this.options.commitRepository.findLast(COMMITS_SHOWN)
       .map(({ date, device, repo, branch, hash, title }) => ({ date, device, repo, branch, hash, title }));
     return { commits };
+  }
+
+  // The only way to change the config file. Nothing is awaited in it, so that no other
+  // change can go between reading the file and writing it.
+  private edit(revision: unknown, change: (config: Config) => Config): void {
+    const { configPath, checkConfig } = this.options;
+    let text: string | null;
+    try {
+      text = readConfigText(configPath);
+    } catch {
+      throw new HttpError(409, "The config file can't be read", "config-unreadable");
+    }
+    let config: Config;
+    try {
+      // Never over a file that is not valid, which would lose what it has
+      config = text === null ? { roots: [], devices: [] } : parseConfig(text);
+    } catch (error) {
+      throw new HttpError(409, `${(error as Error).message}. Fix the config file first`, "config-invalid");
+    }
+    // Of what is in the disk, which may not be applied yet
+    if (revision !== this.getRevision(text)) {
+      throw new HttpError(409, "The config changed. Check it and try again", "config-changed");
+    }
+    const next = change(config);
+    try {
+      writeConfig(configPath, next);
+    } catch (error) {
+      console.error(`Can't save the config file: ${(error as Error).message}`);
+      throw new HttpError(500, "Can't save the config file. The log of gitaway says why", "config-not-saved");
+    }
+    checkConfig();
+  }
+
+  private getRevision(text: string | null): string {
+    return this.sign("revision", text === null ? "no file" : `file\0${text}`);
+  }
+
+  // With the position, so that two with the same key have their own
+  private getDeviceId({ keyHash }: Device, at: number): string {
+    return this.sign("device", `${at}\0${keyHash}`);
+  }
+
+  private findDevice({ devices }: Config, id: unknown): number {
+    const at = devices.findIndex((device, i) => this.getDeviceId(device, i) === id);
+    if (at < 0) {
+      throw new HttpError(404, "That device is not in the config", "unknown-device");
+    }
+    return at;
+  }
+
+  private getInterfaces(): NodeJS.Dict<NetworkInterfaceInfo[]> {
+    return (this.options.getInterfaces ?? networkInterfaces)();
+  }
+
+  private findCards(interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>) {
+    const isPhysical = this.options.isPhysical ?? ((name: string) => existsSync(`/sys/class/net/${name}/device`));
+    return findLanInterfaces(interfaces, isPhysical);
   }
 
   private sign(kind: string, value: string): string {
@@ -139,6 +314,27 @@ export class SetupService {
       firewall,
     };
   }
+}
+
+function invalidRequest(message: string): HttpError {
+  return new HttpError(400, message, "invalid-request");
+}
+
+// The absolute path of a folder that exists, from what the user wrote or chose. It is not
+// resolved, as roots keeps what the user wrote.
+function getFolder(path: unknown): string {
+  if (typeof path !== "string" || path.includes("\0")) {
+    throw invalidRequest("path must be a path");
+  }
+  const expanded = expandHome(path, homedir());
+  if (!isAbsolute(expanded)) {
+    throw new HttpError(400, "Write the whole path, from / or ~", "invalid-path");
+  }
+  const folder = resolve(expanded);
+  if (getFolderProblem(folder) !== null) {
+    throw new HttpError(400, "That is not a folder", "not-a-folder");
+  }
+  return folder;
 }
 
 // An empty list is the same as no permission

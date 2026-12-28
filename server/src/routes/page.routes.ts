@@ -27,6 +27,13 @@ export function pageRoutes(access: PageAccess, setupController: SetupController)
   router.get("/state", (req, res) => setupController.getState(req, res));
   router.get("/repos", (req, res) => setupController.getRepos(req, res));
   router.get("/commits", (req, res) => setupController.getCommits(req, res));
+  router.post("/devices/write", readBody, (req, res) => setupController.setWrite(req, res));
+  router.post("/devices/remove", readBody, (req, res) => setupController.removeDevice(req, res));
+  router.post("/folders/check", readBody, (req, res) => setupController.checkFolder(req, res));
+  router.post("/folders/add", readBody, (req, res) => setupController.addFolder(req, res));
+  router.post("/folders/remove", readBody, (req, res) => setupController.removeFolder(req, res));
+  router.post("/folders/choose", readBody, (req, res) => setupController.chooseFolder(req, res));
+  router.post("/lan", readBody, (req, res) => setupController.setLan(req, res));
 
   return router;
 }

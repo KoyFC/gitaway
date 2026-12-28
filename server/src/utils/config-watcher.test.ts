@@ -25,12 +25,12 @@ async function wait(ms = 60): Promise<void> {
 function watch(path: string, options: WatchOptions = {}) {
   const changes: Config[] = [];
   const messages: string[] = [];
-  const stop = watchConfig(path, (config) => changes.push(config), {
+  const { stop, check } = watchConfig(path, (config) => changes.push(config), {
     intervalMs: 10,
     log: (message) => messages.push(message),
     ...options,
   });
-  return { changes, messages, stop };
+  return { changes, messages, stop, check };
 }
 
 test("devices are added and removed in the same array", () => {
@@ -158,6 +158,19 @@ test("a file that did not exist when the server started is read when it appears"
 
   assert.equal(changes.length, 1);
   assert.deepEqual(messages, []);
+});
+
+test("a change can be applied at once, and is given once", async (t) => {
+  const path = join(dir, "checked.json");
+  writeFileSync(path, configText());
+  const { changes, stop, check } = watch(path, { intervalMs: 60_000 });
+  t.after(stop);
+
+  writeFileSync(path, configText(device("3ds", "a")));
+  check();
+  check();
+
+  assert.equal(changes.length, 1);
 });
 
 test("nothing is given after stopping", async () => {
