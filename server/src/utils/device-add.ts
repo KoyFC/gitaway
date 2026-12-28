@@ -26,7 +26,7 @@ try {
   if (config.roots.length === 0) {
     console.log("Now add the folders with your repos to roots in that file");
   }
-  console.log("A running server applies it on its own, but a change to roots needs a restart");
+  console.log("A running server applies it on its own");
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;

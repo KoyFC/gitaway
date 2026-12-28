@@ -20,11 +20,11 @@ test("a written config can be read back and only its owner can open it", () => {
   assert.equal(statSync(path).mode & 0o777, 0o600);
 });
 
-test("a missing config is null for the scripts and an error for the server", () => {
+test("a missing config is null for the scripts and an empty one for the server", () => {
   const path = join(dir, "missing.json");
 
   assert.equal(readConfig(path), null);
-  assert.throws(() => loadServerConfig(path), /Config file not found/);
+  assert.deepEqual(loadServerConfig(path), { roots: [], devices: [] });
 });
 
 test("invalid configs are rejected", () => {
@@ -46,14 +46,17 @@ test("write is optional, but it must be true or false", () => {
   }
 });
 
-test("the server needs at least one root, and it must be a folder", () => {
+test("the server starts without folders, or with one that is missing", () => {
   const path = join(dir, "roots.json");
 
   writeFileSync(path, '{"roots":[],"devices":[]}');
-  assert.throws(() => loadServerConfig(path), /at least one folder/);
+  assert.deepEqual(loadServerConfig(path).roots, []);
 
-  writeFileSync(path, JSON.stringify({ roots: [path], devices: [] }));
-  assert.throws(() => loadServerConfig(path), /not a folder/);
+  writeFileSync(path, JSON.stringify({ roots: [join(dir, "not-there")], devices: [] }));
+  assert.deepEqual(loadServerConfig(path).roots, [join(dir, "not-there")]);
+
+  writeFileSync(path, "{");
+  assert.throws(() => loadServerConfig(path), /not valid JSON/);
 });
 
 test("lan is optional, and needs the name of an interface", () => {

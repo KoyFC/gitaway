@@ -163,11 +163,10 @@ async function main(): Promise<void> {
       throw getEndError(await run.ended);
     }
 
-    let current: Config;
     let saved: ReturnType<typeof applyPairing>;
     try {
       // Read again, as it can have changed in the meantime
-      current = readConfig(path) ?? { roots: [], devices: [] };
+      const current: Config = readConfig(path) ?? { roots: [], devices: [] };
       saved = applyPairing(current, { ...(roots && { roots }), ...(lan && { lan }), name, keyHash: hashDeviceKey(key), write, replace });
       writeConfig(path, saved.config);
     } catch (error) {
@@ -179,11 +178,7 @@ async function main(): Promise<void> {
       console.log(`Another device called ${name} was added in the meantime, so this one is ${saved.name}`);
     }
     console.log(`Paired ${saved.name}, saved in ${path}`);
-    console.log(
-      roots && current.roots.length === 0
-        ? "Start the server with: npm run dev. If one is running, restart it, as roots changed"
-        : "A running server applies it on its own. If none is running, start it with: npm run dev",
-    );
+    console.log("A running server applies it on its own. If none is running, start it with: npm run dev");
   } finally {
     pairing?.close();
     // Closing it here is not a cancel

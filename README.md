@@ -72,7 +72,7 @@ npm run build  # compile to dist/
 npm start      # run the compiled code
 ```
 
-The server needs a config file to start: `npm run pair` writes it, or see [Configuration](#configuration).
+Without a config file the server starts with no folders and no devices: `npm run pair` writes it, or see [Configuration](#configuration).
 
 3DS client, from `3ds/`:
 
@@ -113,7 +113,7 @@ The console and the PC agree on a key with a 6-digit PIN. No file has to be made
 
 If `npm run pair` ends before that, nothing was saved on the PC: run it again.
 
-`npm run pair` and the server can run at the same time. A running server applies the new console on its own, unless the folders were added while it ran: then restart it.
+`npm run pair` and the server can run at the same time. A running server applies the new console and the folders on its own.
 
 Pairing again replaces the key when both sides agree: give the console the same name on the PC and answer yes to replacing it, and press A to replace it on the console. The console replaces the computer that has the name of the PC, the one that its pairing screens show. If it has that PC under another name, pairing adds a second one: move its `server` line, if any, to the new one, and delete the old one.
 
@@ -140,7 +140,7 @@ The config is in `~/.config/gitaway/config.json`, outside the repo so that it ca
 
 3. Start the server with `npm run dev`, or with `npm run build` and `npm start`.
 
-If `npm run dev` fails with `Config file not found`, run `npm run pair`. To do without it, create the file by hand with a folder in `roots`:
+The server also starts without that file, with no folders and no devices, and reads it when it appears. To add a console, run `npm run pair`. To do it without pairing, create the file by hand with a folder in `roots`:
 
 ```bash
 mkdir -p ~/.config/gitaway
@@ -148,11 +148,11 @@ echo '{ "roots": ["/home/you/projects"], "devices": [] }' > ~/.config/gitaway/co
 chmod 600 ~/.config/gitaway/config.json
 ```
 
-A running server applies a change to `devices` or `lan` on its own, within about a second. A change to `roots` needs a restart. To revoke a key, delete its device from `devices`: its next request is refused.
+A running server applies a change to `roots`, `devices` or `lan` on its own, within about a second. To revoke a key, delete its device from `devices`: its next request is refused.
 
 If the file is not valid, or it is deleted, the server says so and keeps the previous one. **Deleting the file revokes nothing.**
 
-Repos are searched up to 4 levels below each root, including the ones inside other repos. Symbolic links and `node_modules` are skipped.
+Repos are searched up to 4 levels below each root, including the ones inside other repos. Symbolic links and `node_modules` are skipped. A root that does not exist or is not a folder is skipped with a warning, and searched again once it is there.
 
 The server listens on `127.0.0.1:8420`, so only the PC itself can reach it, unless you turn on [the local network](#local-network), which opens another port. Tailscale brings the connections of the 3DS to `127.0.0.1:8420`. Leave it like that: with `GITAWAY_HOST` on any other address, the key and your code travel unencrypted. `GITAWAY_PORT` changes the port.
 

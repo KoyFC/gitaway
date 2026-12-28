@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Dirent } from "node:fs";
-import { readdir } from "node:fs/promises";
+import { readdir, realpath, stat } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import type { RepoLocation } from "#contexts/repos/domain/repo.entity.js";
 import type { RepoLocationRepository } from "#contexts/repos/infrastructure/repo-location.repository.contract.js";
@@ -13,23 +13,53 @@ export class RepoLocationFilesystemRepository implements RepoLocationRepository 
   // The last search, so that asking for one repo doesn't walk every folder again
   private locations = new Map<string, RepoLocation>();
 
+  // Changes with the roots, so that a search of the old ones is thrown away
+  private generation = 0;
+  // Roots already said to be missing
+  private missing = new Set<string>();
+
   constructor(private roots: string[]) {}
 
-  async findAll(): Promise<RepoLocation[]> {
-    const byPath = new Map<string, RepoLocation>();
-    for (const root of this.roots) {
-      for (const path of await findRepoPaths(root)) {
-        // One root can be inside another
-        if (!byPath.has(path)) {
-          byPath.set(path, toLocation(root, path));
-        }
+  setRoots(roots: string[]): void {
+    this.roots = roots;
+    this.locations = new Map();
+    this.generation++;
+    for (const root of this.missing) {
+      if (!roots.includes(root)) {
+        this.missing.delete(root);
       }
     }
+  }
 
-    const locations = [...byPath.values()].sort((a, b) => a.name.localeCompare(b.name, "en"));
-    this.locations = new Map(locations.map((location) => [location.id, location]));
+  async findAll(): Promise<RepoLocation[]> {
+    for (;;) {
+      const { generation, roots } = this;
+      const byPath = new Map<string, RepoLocation>();
+      const failed: string[] = [];
+      for (const root of roots) {
+        // Resolved in each search, as the folder can appear or change after starting
+        const folder = await resolveFolder(root);
+        if (folder === null) {
+          failed.push(root);
+          continue;
+        }
+        for (const path of await findRepoPaths(folder)) {
+          // One root can be inside another
+          if (!byPath.has(path)) {
+            byPath.set(path, toLocation(folder, path));
+          }
+        }
+      }
+      if (generation !== this.generation) {
+        continue;
+      }
+      this.reportMissing(roots, failed);
 
-    return locations;
+      const locations = [...byPath.values()].sort((a, b) => a.name.localeCompare(b.name, "en"));
+      this.locations = new Map(locations.map((location) => [location.id, location]));
+
+      return locations;
+    }
   }
 
   // The id is only looked up, never turned into a path
@@ -38,6 +68,28 @@ export class RepoLocationFilesystemRepository implements RepoLocationRepository 
       await this.findAll();
     }
     return this.locations.get(id) ?? null;
+  }
+
+  // Once, until the folder is fine again
+  private reportMissing(roots: string[], failed: string[]): void {
+    for (const root of roots) {
+      if (!failed.includes(root)) {
+        this.missing.delete(root);
+      } else if (!this.missing.has(root)) {
+        this.missing.add(root);
+        console.warn(`Skipping a root that is not a folder: ${root}`);
+      }
+    }
+  }
+}
+
+// The real path of a folder, or null if it is not one
+async function resolveFolder(path: string): Promise<string | null> {
+  try {
+    const folder = await realpath(path);
+    return (await stat(folder)).isDirectory() ? folder : null;
+  } catch {
+    return null;
   }
 }
 

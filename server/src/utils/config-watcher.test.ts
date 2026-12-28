@@ -127,6 +127,19 @@ test("an invalid or missing file keeps the previous config, and is said once", a
   assert.equal(changes.length, 1);
 });
 
+test("a file that did not exist when the server started is read when it appears", async (t) => {
+  const path = join(dir, "later.json");
+  const { changes, messages, stop } = watch(path, { text: null });
+  t.after(stop);
+
+  await wait();
+  writeFileSync(path, configText(device("3ds", "a")));
+  await wait();
+
+  assert.equal(changes.length, 1);
+  assert.deepEqual(messages, []);
+});
+
 test("nothing is given after stopping", async () => {
   const path = join(dir, "stopped.json");
   writeFileSync(path, configText());

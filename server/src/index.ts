@@ -14,7 +14,7 @@ import { GitRunner } from "#contexts/repos/infrastructure/git-runner.js";
 import { GitWriteClient } from "#contexts/repos/infrastructure/git-write.client.js";
 import { RepoLocationFilesystemRepository } from "#contexts/repos/infrastructure/repo-location.filesystem.repository.js";
 import { isLoopback } from "#utils/client-address.js";
-import { type Config, getConfigPath, loadServerConfig, parseConfig, readConfigText } from "#utils/config.js";
+import { type Config, getConfigPath, loadServerConfig, readConfigText } from "#utils/config.js";
 import { updateDevices, watchConfig } from "#utils/config-watcher.js";
 import { createApp } from "#utils/create-app.js";
 import { createServer } from "#utils/create-server.js";
@@ -32,6 +32,9 @@ const configText = readConfigText(configPath);
 const config = loadServerConfig(configPath, configText);
 if (config.devices.length === 0) {
   console.warn("No devices yet, so only /api/health will answer. Add one with: npm run pair");
+}
+if (config.roots.length === 0) {
+  console.warn(`No folders yet, so there are no repos. Run npm run pair, or add them to roots in ${configPath}`);
 }
 
 const app = express();
@@ -58,10 +61,8 @@ if (!isLoopback(host)) {
   console.warn(`Without HTTPS, anyone in the network of ${host} could read the key and your code`);
 }
 
-let { lan } = config;
+let { lan, roots } = config;
 let stopLan: (() => void) | undefined;
-// As written in the file, not resolved as in config.roots
-let { roots } = parseConfig(configText!);
 
 function openLan(): void {
   // With the array of the authenticator: a connection only works if both find the same device
@@ -75,10 +76,10 @@ function applyConfig(next: Config): void {
     lan = next.lan;
     openLan();
   }
-  // The repos are only looked for when starting
+  // Only when they change, as it forgets the repos already found
   if (!isDeepStrictEqual(next.roots, roots)) {
     roots = next.roots;
-    console.warn("roots changed in the config. Restart the server to apply it");
+    locationRepository.setRoots(roots);
   }
 }
 

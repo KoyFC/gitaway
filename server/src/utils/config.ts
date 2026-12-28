@@ -70,24 +70,10 @@ export function readConfig(path: string): Config | null {
   return text === null ? null : parseConfig(text);
 }
 
-// What the server needs to start: at least one root, and all of them real folders
+// Without a file the server starts empty, and the watcher reads it when it appears. The roots are
+// not resolved here, as a folder can appear or go away while the server runs.
 export function loadServerConfig(path: string, text = readConfigText(path)): Config {
-  if (text === null) {
-    throw new Error(`Config file not found: ${path}. Run npm run pair`);
-  }
-  const config = parseConfig(text);
-  if (config.roots.length === 0) {
-    throw new Error(`Add at least one folder to roots in ${path}. Run npm run pair`);
-  }
-
-  const roots = config.roots.map((root) => {
-    if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
-      throw new Error(`This root is not a folder: ${root}`);
-    }
-    return realpathSync(root);
-  });
-
-  return { ...config, roots };
+  return text === null ? { roots: [], devices: [] } : parseConfig(text);
 }
 
 export function writeConfig(path: string, config: Config): void {
