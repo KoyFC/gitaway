@@ -121,6 +121,17 @@ void testWriteResponses()
 	// An older server does not say it
 	CHECK(parseRepoList(R"({"repos":[],"truncated":false})", list) && !list.canWrite);
 
+	// Each repo says it, whatever the list says
+	CHECK(parseRepoList(R"({"repos":[{"id":"1","name":"a","canWrite":true},{"id":"2","name":"b","canWrite":false}],
+		"canWrite":false})", list) && list.canWriteIn(list.repos[0]) && !list.canWriteIn(list.repos[1]));
+	CHECK(parseRepoList(R"({"repos":[{"id":"1","name":"a","canWrite":false}],"canWrite":true})", list)
+		&& !list.canWriteIn(list.repos[0]));
+	// An older server only says it for all of them
+	CHECK(parseRepoList(R"({"repos":[{"id":"1","name":"a"}],"canWrite":true})", list)
+		&& list.canWriteIn(list.repos[0]));
+	CHECK(parseRepoList(R"({"repos":[{"id":"1","name":"a"}],"canWrite":false})", list)
+		&& !list.canWriteIn(list.repos[0]));
+
 	RepoStatus status;
 	CHECK(parseRepoStatus(R"({"files":[{"path":"a","status":"added","version":"01ab"}],
 		"snapshot":"0b1c"})", status));

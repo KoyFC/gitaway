@@ -927,7 +927,11 @@ void App::drawRepoDetails() const
 
 	const float width = ui::TOP_WIDTH - 48.0f;
 	const float y = ui::drawParagraph(getRepo().name, 24.0f, 60.0f, ui::TITLE, color::TEXT, width, 4);
-	ui::drawParagraph(getBranchText(getRepo().branch), 24.0f, y + 8.0f, ui::BODY, color::MUTED, width, 2);
+	const float branchEnd = ui::drawParagraph(getBranchText(getRepo().branch), 24.0f, y + 8.0f, ui::BODY, color::MUTED,
+		width, 2);
+	// Only when others can be committed in: a device that can only read doesn't need it on each one
+	if (repoList.canWrite && !hasBoxes())
+		ui::drawText("Read only", 24.0f, branchEnd + 8.0f, ui::BODY, color::MUTED);
 	if (repoList.truncated)
 		ui::drawText("There are too many repos: some are not listed.", 24.0f, 210.0f, ui::BODY, color::WARNING);
 }

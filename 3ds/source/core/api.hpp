@@ -37,14 +37,19 @@ struct Repo
 	std::string name;
 	// Empty with a detached HEAD
 	std::optional<std::string> branch;
+	// If this device can commit in it. An older server does not say it.
+	std::optional<bool> canWrite;
 };
 
 struct RepoList
 {
 	std::vector<Repo> repos;
 	bool truncated = false;
-	// If this device can commit
+	// If this device can commit in any repo
 	bool canWrite = false;
+
+	// An older server only says it for all of them at once
+	bool canWriteIn(const Repo& repo) const { return repo.canWrite.value_or(canWrite); }
 };
 
 struct ChangedFile

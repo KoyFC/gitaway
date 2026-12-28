@@ -57,6 +57,8 @@ bool readRepo(JsonReader& reader, Repo& repo)
 			reader.readString(repo.name);
 		else if (key == "branch")
 			readOptionalString(reader, repo.branch);
+		else if (key == "canWrite")
+			repo.canWrite = reader.readBool();
 		else
 			reader.skipValue();
 	}

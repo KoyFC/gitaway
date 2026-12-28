@@ -453,7 +453,7 @@ In every screen, START exits. If you have a message that was not committed, or a
 | X | Reload | Reload | Reload | Reload |
 | B | Back to the computers | Back to the repos | Back to the repos | Back to the history |
 
-(1) Only for a device that [can commit](#letting-a-device-commit).
+(1) Only in a repo where the device [can commit](#letting-a-device-commit). If it can commit in other repos but not in the selected one, the list of repos says "Read only".
 
 In Changes and in the files of a commit, the top screen shows a preview of the diff of the selected file, and A opens it in full screen. The preview arrives when you stop on a file, and in Changes it is loaded again when the file changes. The last ones are kept, up to 32 or 1 MiB, so going back to a file loads nothing. In the files of a commit, the first row is **Message**, which shows the message instead.
 

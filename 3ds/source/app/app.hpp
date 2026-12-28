@@ -230,7 +230,8 @@ private:
 	Selection& getSelection() { return kept.getSelection(getRef(getRepo().id)); }
 	// The same, to draw it
 	const Selection& findSelection() const { return kept.findSelection(getRef(getRepo().id)); }
-	bool hasBoxes() const { return repoList.canWrite; }
+	// In the selected repo. With no repos, there is none to commit in.
+	bool hasBoxes() const { return !repoList.repos.empty() && repoList.canWriteIn(getRepo()); }
 	// Of the commit under review
 	const std::string& getDraft() const { return kept.getDraft(getRef(pending.repoId)); }
 
