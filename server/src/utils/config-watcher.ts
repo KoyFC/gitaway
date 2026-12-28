@@ -13,7 +13,8 @@ export type WatchOptions = {
 };
 
 // Changes the same array, which everything that looks for a device holds. A device that stays
-// keeps its object too, because an open connection is matched with it.
+// keeps its object too, because an open connection is matched with it. One that is removed loses
+// its write permission, as a commit that waits its turn still holds it.
 export function updateDevices(current: Device[], next: Device[]): void {
   const previous = new Map(current.map((device) => [device.keyHash, device]));
   const devices = next.map((device) => {
@@ -31,6 +32,13 @@ export function updateDevices(current: Device[], next: Device[]): void {
     }
     return kept;
   });
+  // By object, as a repeated keyHash can have more than one
+  const stays = new Set(devices);
+  for (const device of current) {
+    if (!stays.has(device)) {
+      delete device.write;
+    }
+  }
   current.splice(0, current.length, ...devices);
 }
 

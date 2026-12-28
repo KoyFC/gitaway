@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test, type TestContext } from "node:test";
 import { RepoReadOnlyError } from "#contexts/repos/domain/repo.errors.js";
+import { updateDevices } from "#utils/config-watcher.js";
 import { createTempDir, TestRepo } from "#utils/test-repo.js";
 import { startTestServer } from "#utils/test-server.js";
 
@@ -165,6 +166,24 @@ test("a permission taken away while the commit waits its turn is honoured", asyn
   const held = server.writeQueue.run(repo, () => gate);
   const committing = server.repoWriteService.commit(repo, request, server.device);
   server.device.write = [];
+  release();
+
+  await held;
+  await assert.rejects(committing, RepoReadOnlyError);
+  assert.equal(count(a!), 1);
+});
+
+test("a device removed while its commit waits its turn can't commit", async (t) => {
+  const { root, repos: [a] } = createRoot("removed", "a");
+  const server = await start(t, root, [a!.path]);
+  const { repo, ...request } = await server.request("a");
+
+  // Holds the queue of the repo until the permission is gone
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const held = server.writeQueue.run(repo, () => gate);
+  const committing = server.repoWriteService.commit(repo, request, server.device);
+  updateDevices([server.device], []);
   release();
 
   await held;

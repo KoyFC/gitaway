@@ -72,6 +72,23 @@ test("a repeated keyHash does not give the first one the permission of the secon
   assert.deepEqual(devices, [device("3ds", "a"), device("copy", "a", true)]);
 });
 
+test("a removed device loses the permission of the object that others hold", () => {
+  const kept = device("3ds", "a", true);
+  const removed = device("phone", "b", ["/srv/app"]);
+  // With the same keyHash, only one object stays
+  const repeated = device("copy", "a", true);
+  const devices = [repeated, kept, removed];
+
+  updateDevices(devices, [device("3ds", "a", ["/srv/web"])]);
+
+  assert.equal(devices.length, 1);
+  const [stays] = devices;
+  assert.deepEqual(stays?.write, ["/srv/web"]);
+  for (const other of [kept, repeated, removed].filter((other) => other !== stays)) {
+    assert.ok(!("write" in other), other.name);
+  }
+});
+
 test("each change is given once, also when the file is replaced with a rename", async (t) => {
   const path = join(dir, "renamed.json");
   writeFileSync(path, configText());
