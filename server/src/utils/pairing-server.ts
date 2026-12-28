@@ -8,7 +8,8 @@ import { openDiscovery, type Source } from "#utils/discovery.js";
 import { isHostOf, type Network } from "#utils/network.js";
 import { RateLimiter } from "#utils/rate-limiter.js";
 
-// The PC side of pairing with a PIN. It is only open while "npm run pair" runs.
+// The PC side of pairing with a PIN. It is only open while a pairing goes on, from
+// "npm run pair" or from the local page.
 //
 //   query:  "GTWY" 01 03 | nonce (16) | zeros                                      128 bytes, UDP
 //   answer: "GTWY" 01 04 | TCP port (2) | nonce (16) | length (1) | name (≤ 96)    UDP

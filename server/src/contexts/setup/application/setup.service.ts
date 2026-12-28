@@ -222,7 +222,12 @@ export class SetupService {
   // A change over what the file has now, whatever it is. Nothing is awaited in it, so
   // that no other change can go between reading the file and writing it.
   update(change: (config: Config) => Config): void {
-    this.writeFile(change(this.readFile().config));
+    const { config, text } = this.readFile();
+    // Deleting it revokes nothing, so a new one would lose the devices and the folders
+    if (text === null && this.options.getApplied().text !== null) {
+      throw new HttpError(409, "The config file is gone. Put it back first", "config-gone");
+    }
+    this.writeFile(change(config));
   }
 
   // As update, but refused if the file is not the one that the page showed
