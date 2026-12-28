@@ -4,6 +4,7 @@ import type { SetupController } from "#contexts/setup/application/setup.controll
 import { readBody } from "#middlewares/body.middleware.js";
 import { requireOwnOrigin, requireSession } from "#middlewares/page.middleware.js";
 import { HttpError } from "#utils/http-error.js";
+import { OPEN_WITH } from "#utils/page-link.js";
 
 export function pageRoutes(access: PageAccess, setupController: SetupController) {
   const router = Router();
@@ -15,7 +16,7 @@ export function pageRoutes(access: PageAccess, setupController: SetupController)
     const { code } = req.body as { code?: unknown };
     const token = typeof code === "string" ? access.openSession(code) : null;
     if (token === null) {
-      throw new HttpError(401, "This link was already used or is too old. Open the page again with: npm run page");
+      throw new HttpError(401, `This link was already used or is too old. Open the page again ${OPEN_WITH}`);
     }
     res.json({ token });
   });

@@ -4,7 +4,7 @@ import type { RequestListener } from "node:http";
 import { type AddressInfo, createServer as createSocketServer, type Server } from "node:net";
 import type { PageAccess } from "#contexts/setup/application/page-access.js";
 import { createServer } from "#utils/create-server.js";
-import { checkPageFolder, getPageFolder, getSocketPath } from "#utils/page-link.js";
+import { checkPageFolder, getPageFolder, getSocketPath, OPEN_WITH } from "#utils/page-link.js";
 
 export const PAGE_PORT = 8423;
 // The most that the address of a socket can hold on Linux
@@ -42,7 +42,7 @@ export async function startPageServer(options: PageServerOptions): Promise<PageS
     const socketPath = getSocketPath(folder, port);
     const socketServer = await openSocket(folder, socketPath, () => `http://127.0.0.1:${port}/#code=${access.createCode()}`);
     socketServer.on("error", (error) => log(`Local page: ${error.message}`));
-    log(`Local page ready on http://127.0.0.1:${port}. Open it with: npm run page`);
+    log(`Local page ready on http://127.0.0.1:${port}. Open it ${OPEN_WITH}`);
 
     let isStopped = false;
     return {

@@ -2,7 +2,6 @@
 // as text.
 
 const SESSION_KEY = "session";
-const OPEN_AGAIN = "Open the page again with: npm run page";
 const CHECK_AGAIN = "The config changed. Check it and try again";
 const UNREACHABLE = "Can't reach gitaway. Is it running?";
 const POLL_MS = 2_000;
@@ -781,10 +780,8 @@ async function openSession(code: string): Promise<void> {
 
 // A request with the session. With a body, it is a POST.
 async function send<T>(path: string, body?: unknown): Promise<T> {
-  const token = sessionStorage.getItem(SESSION_KEY);
-  if (token === null) {
-    throw new SessionOver();
-  }
+  // Without a session it is asked too, as the answer says how to open the page again
+  const token = sessionStorage.getItem(SESSION_KEY) ?? "";
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
   const init: RequestInit = { headers };
   if (body !== undefined) {
@@ -794,7 +791,8 @@ async function send<T>(path: string, body?: unknown): Promise<T> {
   }
   const res = await fetch(`/page/api/${path}`, init);
   if (res.status === 401) {
-    throw new SessionOver();
+    const { message } = (await res.json().catch(() => ({}))) as { message?: string };
+    throw new SessionOver(message ?? "The session is over");
   }
   if (!res.ok) {
     const { message, code } = (await res.json().catch(() => ({}))) as { message?: string; code?: string };
@@ -831,20 +829,20 @@ async function change(section: Section, path: string, body: unknown): Promise<St
 
 function fail(section: Section, error: unknown): void {
   if (error instanceof SessionOver) {
-    endSession();
+    endSession(error.message);
   } else {
     say(section, error instanceof ServerError ? error.message : UNREACHABLE);
   }
 }
 
-function endSession(): void {
+function endSession(why: string): void {
   isOver = true;
   clearTimeout(timer);
   sessionStorage.removeItem(SESSION_KEY);
   byId<HTMLDialogElement>("confirm").close();
   byId("content").hidden = true;
   setMessage("problem", "");
-  setMessage("notice", OPEN_AGAIN);
+  setMessage("notice", why);
 }
 
 // Shows what there is now
@@ -887,7 +885,7 @@ async function poll(): Promise<void> {
     setMessage("notice", "");
   } catch (error) {
     if (error instanceof SessionOver) {
-      endSession();
+      endSession(error.message);
     } else {
       setMessage("notice", error instanceof ServerError
         ? "gitaway answered with an error. Its log says why"

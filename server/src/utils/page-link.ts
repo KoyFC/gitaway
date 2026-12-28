@@ -8,7 +8,16 @@ import { isAbsolute, join } from "node:path";
 
 const TIMEOUT_MS = 5_000;
 const MAX_ANSWER_LENGTH = 1024;
-const NOT_RUNNING = "gitaway is not running, or runs without the page (its log says why). Start it with: npm run dev";
+// The installed command, or the script of the repo
+export const OPEN_WITH = "with gitaway, or with npm run page from the repo";
+const NOT_RUNNING = "gitaway is not running, or runs without the page (its log says why). Start it with gitaway, or with npm run dev from the repo";
+
+// What the command "gitaway" answers by starting the service
+export class NotRunningError extends Error {
+  constructor() {
+    super(NOT_RUNNING);
+  }
+}
 
 // Where the socket and the file that opens the browser are, inside the folder of the user
 export function getPageFolder(runtimeDir: string | undefined): string {
@@ -38,9 +47,9 @@ export function requestPageLink(socketPath: string, port: number): Promise<strin
   return new Promise((resolve, reject) => {
     let answer = "";
     const socket = connect(socketPath);
-    const fail = (message: string) => {
+    const fail = (reason: string | Error) => {
       socket.destroy();
-      reject(new Error(message));
+      reject(typeof reason === "string" ? new Error(reason) : reason);
     };
     socket.setTimeout(TIMEOUT_MS, () => fail("The server does not answer"));
     socket.setEncoding("utf8");
@@ -51,7 +60,8 @@ export function requestPageLink(socketPath: string, port: number): Promise<strin
       }
     });
     socket.on("error", (error: NodeJS.ErrnoException) => {
-      fail(error.code === "ENOENT" || error.code === "ECONNREFUSED" ? NOT_RUNNING : `Can't ask for the link (${error.code})`);
+      const isMissing = error.code === "ENOENT" || error.code === "ECONNREFUSED";
+      fail(isMissing ? new NotRunningError() : `Can't ask for the link (${error.code})`);
     });
     socket.on("end", () => {
       // It goes into an HTML file, so nothing else is accepted
@@ -74,12 +84,13 @@ export type OpenOptions = {
   log?: (message: string) => void;
 };
 
-export async function openPage({ runtimeDir, port, isTty, log = console.log }: OpenOptions): Promise<void> {
+// False if the browser could not be opened, after saying what to do instead
+export async function openPage({ runtimeDir, port, isTty, log = console.log }: OpenOptions): Promise<boolean> {
   const folder = getPageFolder(runtimeDir);
   try {
     checkPageFolder(folder);
   } catch (error) {
-    throw (error as NodeJS.ErrnoException).code === "ENOENT" ? new Error(NOT_RUNNING) : error;
+    throw (error as NodeJS.ErrnoException).code === "ENOENT" ? new NotRunningError() : error;
   }
   const url = await requestPageLink(getSocketPath(folder, port), port);
 
@@ -100,9 +111,10 @@ export async function openPage({ runtimeDir, port, isTty, log = console.log }: O
   }
   if (await openFile(file)) {
     log("Opening the page in your browser");
-  } else {
-    log(`Can't run xdg-open. Open this file in your browser: ${file}`);
+    return true;
   }
+  log(`Can't run xdg-open. Open this file in your browser: ${file}`);
+  return false;
 }
 
 // False if xdg-open could not open it. It can stay running with the browser, so it is not

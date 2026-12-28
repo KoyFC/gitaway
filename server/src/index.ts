@@ -50,10 +50,10 @@ const configPath = getConfigPath();
 const configText = readConfigText(configPath);
 const config = loadServerConfig(configPath, configText);
 if (config.devices.length === 0) {
-  console.warn("No devices yet, so only /api/health will answer. Add one with: npm run pair");
+  console.warn("No devices yet, so only /api/health will answer. Add one from the page, or with npm run pair from the repo");
 }
 if (config.roots.length === 0) {
-  console.warn(`No folders yet, so there are no repos. Run npm run pair, or add them to roots in ${configPath}`);
+  console.warn(`No folders yet, so there are no repos. Add them from the page, or to roots in ${configPath}`);
 }
 
 const app = express();

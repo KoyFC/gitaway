@@ -9,6 +9,8 @@
     "dev": "node --conditions=development --import tsx src/utils/check-port.ts && npm run build:page && node --conditions=development --watch --import tsx src/index.ts",
     "device:add": "node --conditions=development --import tsx src/utils/device-add.ts",
     "pair": "node --conditions=development --import tsx src/utils/pair.ts",
+    "service:install": "rm -rf dist && npm run build && node dist/utils/service-install.js",
+    "service:uninstall": "npm run build && node dist/utils/cli.js uninstall",
     "page": "node --conditions=development --import tsx src/utils/page-open.ts",
     "check": "tsc --noEmit && tsc -p page --noEmit",
     "test": "npm run check && node --conditions=development --import tsx --test \"src/**/*.test.ts\"",

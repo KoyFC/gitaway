@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import type { PageAccess } from "#contexts/setup/application/page-access.js";
 import { HttpError } from "#utils/http-error.js";
+import { OPEN_WITH } from "#utils/page-link.js";
 
 // What protects the local page. The Host and Origin checks only stop other websites, as
 // any other client writes what it wants in them: the data is protected by the session.
@@ -66,7 +67,7 @@ export function requireSession(access: PageAccess) {
   return (req: Request, _res: Response, next: NextFunction) => {
     const token = req.headers.authorization?.match(BEARER_REGEX)?.[1];
     if (!token || !access.isSession(token)) {
-      throw new HttpError(401, "The session is over. Open the page again with: npm run page");
+      throw new HttpError(401, `The session is over. Open the page again ${OPEN_WITH}`);
     }
     next();
   };
