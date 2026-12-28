@@ -1,9 +1,8 @@
 import { generateDeviceKey, hashDeviceKey } from "#contexts/devices/application/device-key.js";
 import { getConfigPath, readConfig, writeConfig } from "#utils/config.js";
+import { NAME_REGEX } from "#utils/device-name.js";
 
 // Adds a device and prints its key. Run it with: npm run device:add -- <name>
-
-const NAME_REGEX = /^[\w-]{1,32}$/;
 
 try {
   const name = process.argv[2] ?? "";
@@ -27,7 +26,7 @@ try {
   if (config.roots.length === 0) {
     console.log("Now add the folders with your repos to roots in that file");
   }
-  console.log("Restart the server to apply the changes");
+  console.log("A running server applies it on its own, but a change to roots needs a restart");
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;

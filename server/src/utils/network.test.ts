@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { NetworkInterfaceInfo } from "node:os";
 import { test } from "node:test";
-import { getPrivateNetworks, isHostOf } from "#utils/network.js";
+import { findLanInterfaces, getNetworkCidr, getPrivateNetworks, isHostOf } from "#utils/network.js";
 
 function address(address: string, netmask: string, extra: object = {}): NetworkInterfaceInfo {
   return { address, netmask, family: "IPv4", internal: false, mac: "00:00:00:00:00:00", cidr: null, ...extra };
@@ -36,4 +36,27 @@ test("only a device of those networks is in them", () => {
     "192.168.1.255", "192.168.1.0", "172.20.255.255", ""]) {
     assert.ok(!isHostOf(outside, networks), outside);
   }
+});
+
+test("the cards for a console are the physical ones first, and never a VPN of one address", () => {
+  const interfaces = {
+    lo: [address("127.0.0.1", "255.0.0.0", { internal: true })],
+    docker0: [address("172.17.0.1", "255.255.0.0")],
+    proton0: [address("10.2.0.2", "255.255.255.255")],
+    tun0: [address("10.8.0.2", "255.255.255.254")],
+    wlan0: [address("192.168.1.20", "255.255.255.0")],
+  };
+
+  const found = findLanInterfaces(interfaces, (name) => name === "wlan0");
+
+  assert.deepEqual(found, [
+    { name: "wlan0", network: { address: "192.168.1.20", netmask: "255.255.255.0" } },
+    { name: "docker0", network: { address: "172.17.0.1", netmask: "255.255.0.0" } },
+  ]);
+});
+
+test("the network of an address is written with its prefix", () => {
+  assert.equal(getNetworkCidr({ address: "192.168.1.20", netmask: "255.255.255.0" }), "192.168.1.0/24");
+  assert.equal(getNetworkCidr({ address: "172.20.5.9", netmask: "255.240.0.0" }), "172.16.0.0/12");
+  assert.equal(getNetworkCidr({ address: "10.1.2.3", netmask: "255.0.0.0" }), "10.0.0.0/8");
 });

@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "node --conditions=development --watch --import tsx src/index.ts",
     "device:add": "node --conditions=development --import tsx src/utils/device-add.ts",
+    "pair": "node --conditions=development --import tsx src/utils/pair.ts",
     "check": "tsc --noEmit",
     "test": "npm run check && node --conditions=development --import tsx --test \"src/**/*.test.ts\"",
     "build": "tsc",
