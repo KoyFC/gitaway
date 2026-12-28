@@ -10,7 +10,7 @@ import { updateDevices, watchConfig, type WatchOptions } from "#utils/config-wat
 const dir = mkdtempSync(join(tmpdir(), "gitaway-watcher-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
 
-const device = (name: string, letter: string, write?: boolean): Device => ({
+const device = (name: string, letter: string, write?: Device["write"]): Device => ({
   name,
   keyHash: letter.repeat(64),
   ...(write !== undefined && { write }),
@@ -55,6 +55,9 @@ test("a device that stays keeps its object, with the new name and write", () => 
 
   updateDevices(devices, [device("old 3ds", "a", false)]);
   assert.equal(kept.write, false);
+
+  updateDevices(devices, [device("old 3ds", "a", ["/srv/app"])]);
+  assert.deepEqual(kept.write, ["/srv/app"]);
 
   updateDevices(devices, [device("old 3ds", "a")]);
   assert.equal(devices[0], kept);

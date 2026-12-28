@@ -2,9 +2,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { canWriteIn, type Device } from "#contexts/devices/domain/device.entity.js";
 import { cutFiles, getFileState, type RepoService } from "#contexts/repos/application/repo.service.js";
 import type { WriteQueue } from "#contexts/repos/application/write.queue.js";
-import { GitTimeoutError, RepoWriteError } from "#contexts/repos/domain/repo.errors.js";
+import { GitTimeoutError, RepoReadOnlyError, RepoWriteError } from "#contexts/repos/domain/repo.errors.js";
 import { getFileStat, getFileVersion, getSnapshot } from "#contexts/repos/infrastructure/file-version.js";
 import type { GitClient } from "#contexts/repos/infrastructure/git.client.js";
 import type { GitWriteClient } from "#contexts/repos/infrastructure/git-write.client.js";
@@ -57,9 +58,10 @@ export class RepoWriteService {
   ) {}
 
   // Tells whether it can be committed, before writing the message
-  previewCommit(id: string, snapshot: string): Promise<{ branch: string }> {
+  previewCommit(id: string, snapshot: string, device: Device): Promise<{ branch: string }> {
     return this.queue.run(id, async () => {
       const { path } = await this.repoService.findLocation(id);
+      checkPermission(device, path);
       const { branch } = await this.checkRepo(path, snapshot);
 
       return { branch };
@@ -67,9 +69,11 @@ export class RepoWriteService {
   }
 
   // Returns the short hash
-  commit(id: string, request: CommitRequest, deviceName: string): Promise<string> {
+  commit(id: string, request: CommitRequest, device: Device): Promise<string> {
     return this.queue.run(id, async () => {
       const { name, path } = await this.repoService.findLocation(id);
+      // Now and not when it was asked, as it can be taken away while waiting
+      checkPermission(device, path);
       // Sent again because the answer was lost
       const made = await this.writeClient.findCommit(path, request.operation);
       if (made !== null) {
@@ -87,7 +91,7 @@ export class RepoWriteService {
       try {
         folder = await mkdtemp(join(tmpdir(), "gitaway-commit-"));
         const hash = await this.createCommit(path, name, request, join(folder, "index"), abort.signal);
-        console.log(`Commit ${hash} in ${name} from ${deviceName}`);
+        console.log(`Commit ${hash} in ${name} from ${device.name}`);
         return hash;
       } finally {
         this.running.delete(key);
@@ -99,7 +103,13 @@ export class RepoWriteService {
   }
 
   // null means that the commit was not made and never will be
-  cancelCommit(id: string, operation: string): Promise<{ hash: string | null }> {
+  async cancelCommit(id: string, operation: string, device: Device): Promise<{ hash: string | null }> {
+    // With a list, the path of the repo is needed first, so that a commit of another one is not
+    // stopped. With true, nothing is awaited before the commit is stopped.
+    if (device.write !== true) {
+      const { path } = await this.repoService.findLocation(id);
+      checkPermission(device, path);
+    }
     const key = `${id}:${operation}`;
     // Not through the queue, where the commit itself may be
     this.cancelled.add(key);
@@ -321,6 +331,12 @@ export class RepoWriteService {
       }
       await orGitFailed(() => Promise.reject(error));
     }
+  }
+}
+
+function checkPermission(device: Device, path: string): void {
+  if (!canWriteIn(device, path)) {
+    throw new RepoReadOnlyError();
   }
 }
 

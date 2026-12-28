@@ -38,13 +38,17 @@ export class RepoService {
     private queue: WriteQueue,
   ) {}
 
-  async findAll(): Promise<RepoList> {
+  // canWrite is asked here, as the path of a repo doesn't leave the server
+  async findAll(canWrite: (path: string) => boolean): Promise<RepoList> {
     const locations = await this.locationRepository.findAll();
     const repos: Repo[] = [];
 
     for (let i = 0; i < Math.min(locations.length, MAX_REPOS); i += BATCH_SIZE) {
       const batch = locations.slice(i, Math.min(i + BATCH_SIZE, MAX_REPOS));
-      const results = await Promise.all(batch.map((location) => this.describe(location)));
+      const results = await Promise.all(batch.map(async (location) => {
+        const repo = await this.describe(location);
+        return repo && { ...repo, canWrite: canWrite(location.path) };
+      }));
       repos.push(...results.filter((repo) => repo !== null));
     }
 
@@ -168,7 +172,7 @@ export class RepoService {
   }
 
   // Returns null if git can't read the repo, so that one broken repo doesn't hide the rest
-  private async describe({ id, name, path }: RepoLocation): Promise<Repo | null> {
+  private async describe({ id, name, path }: RepoLocation): Promise<Omit<Repo, "canWrite"> | null> {
     try {
       if (!(await this.gitClient.isRepoRoot(path))) {
         return null;

@@ -34,14 +34,17 @@ test("invalid configs are rejected", () => {
   assert.throws(() => parseConfig('{"roots":[],"devices":[{"name":"3ds","keyHash":"plain-key"}]}'), /keyHash/);
 });
 
-test("write is optional, but it must be true or false", () => {
+test("write is optional, and can be true, false or a list of absolute paths", () => {
   const device = { name: "3ds", keyHash: "a".repeat(64) };
   const parse = (extra: object) => parseConfig(JSON.stringify({ roots: [], devices: [{ ...device, ...extra }] }));
 
   assert.equal(parse({}).devices[0]?.write, undefined);
   assert.equal(parse({ write: true }).devices[0]?.write, true);
   assert.equal(parse({ write: false }).devices[0]?.write, false);
-  for (const write of ["true", 1, null]) {
+  for (const write of [[], ["/home/you/app", "/srv/web"]]) {
+    assert.deepEqual(parse({ write }).devices[0]?.write, write);
+  }
+  for (const write of ["true", 1, null, {}, ["app"], ["/srv/web", 1], [""]]) {
     assert.throws(() => parse({ write }), /keyHash.*"write"/, String(write));
   }
 });

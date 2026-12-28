@@ -2,7 +2,7 @@ import type { Request, Response } from "express";
 import { handleServiceError, parseRepoId } from "#contexts/repos/application/repo.controller.js";
 import { MAX_FILES } from "#contexts/repos/application/repo.service.js";
 import type { RepoWriteService } from "#contexts/repos/application/repo-write.service.js";
-import { RepoWriteError } from "#contexts/repos/domain/repo.errors.js";
+import { RepoReadOnlyError, RepoWriteError } from "#contexts/repos/domain/repo.errors.js";
 import { getDevice } from "#middlewares/auth.middleware.js";
 import { HttpError } from "#utils/http-error.js";
 
@@ -21,7 +21,7 @@ export class RepoWriteController {
     const snapshot = parseSnapshot(req.query.snapshot);
 
     try {
-      res.json(await this.repoWriteService.previewCommit(repo, snapshot));
+      res.json(await this.repoWriteService.previewCommit(repo, snapshot, getDevice(res)));
     } catch (error) {
       handleWriteError(error, res);
     }
@@ -35,7 +35,7 @@ export class RepoWriteController {
     const operation = parseOperation(req.body.operation);
 
     try {
-      const hash = await this.repoWriteService.commit(repo, { snapshot, files, message, operation }, getDevice(res).name);
+      const hash = await this.repoWriteService.commit(repo, { snapshot, files, message, operation }, getDevice(res));
       res.status(201).json({ hash });
     } catch (error) {
       handleWriteError(error, res);
@@ -47,7 +47,7 @@ export class RepoWriteController {
     const operation = parseOperation(req.body.operation);
 
     try {
-      res.json(await this.repoWriteService.cancelCommit(repo, operation));
+      res.json(await this.repoWriteService.cancelCommit(repo, operation, getDevice(res)));
     } catch (error) {
       handleWriteError(error, res);
     }
@@ -88,6 +88,10 @@ function parseFiles(value: unknown): string[] {
 function handleWriteError(error: unknown, res: Response): void {
   if (error instanceof RepoWriteError) {
     res.status(409).json({ message: error.message, code: error.code });
+    return;
+  }
+  if (error instanceof RepoReadOnlyError) {
+    res.status(403).json({ message: error.message, code: "read-only" });
     return;
   }
   handleServiceError(error, res);

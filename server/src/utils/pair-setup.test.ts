@@ -117,3 +117,12 @@ test("a name that was taken in the meantime is not replaced", () => {
   const longName = applyPairing({ roots: [], devices: [{ name: long, keyHash: OLD_HASH }] }, { ...choice, name: long }).name;
   assert.equal(longName, `${"x".repeat(30)}-2`);
 });
+
+test("a list of repos is kept, and an empty one or false is left out", () => {
+  const pair = (write: boolean | string[]) =>
+    applyPairing({ roots: [], devices: [] }, { ...choice, write }).config.devices[0]!;
+
+  assert.deepEqual(pair(["/srv/code/app"]).write, ["/srv/code/app"]);
+  assert.ok(!("write" in pair([])));
+  assert.ok(!("write" in pair(false)));
+});

@@ -164,7 +164,18 @@ A new device can only read. To let it commit, say yes when `npm run pair` asks, 
 { "name": "3ds", "keyHash": "...", "write": true }
 ```
 
-It applies to **every repo under `roots`**. To take it back, delete `"write": true` (or set it to `false`). Neither needs a restart. Read [If you lose the console](#if-you-lose-the-console) before turning it on.
+With `true` it applies to **every repo under `roots`**, also to the ones that are added later. To let it commit only in some repos, give their folders instead:
+
+```json
+{ "name": "3ds", "keyHash": "...", "write": ["/home/you/projects/website", "/home/you/projects/app"] }
+```
+
+- Each entry is the folder of a repo, not one above it: `/home/you/projects` does not cover the repos inside it.
+- The path is absolute and real, without symbolic links, as `pwd -P` prints it in the repo.
+- A repo that is not in the list, such as a new one, is read only.
+- Moving or renaming a repo takes its permission away.
+
+An empty list is the same as no `write`. To take the permission back, remove the repo from the list, or delete `write` (or set it to `false`). None of this needs a restart. Read [If you lose the console](#if-you-lose-the-console) before turning it on.
 
 ## Using the 3DS client
 
@@ -351,7 +362,7 @@ If it may have leaked, change the key, by [pairing again](#pairing-at-home):
 1. Run `npm run pair` on that PC. Give the console the **same name** as before, such as `3ds`, and answer yes to replacing its key. With another name, the old key would keep working. It asks again if the console can commit.
 2. On the console, press Y, type the PIN on the PC, and press A. It then asks to replace the computer with the name of the PC: press A again. If it does not ask, it has added a second one: see [pairing again](#pairing-at-home).
 
-When the PC says `Paired`, the old key stops working, with no restart. By hand, delete the device from `devices`, run `npm run device:add -- 3ds`, add `"write": true` if it had it, and put the new key in `config.txt`.
+When the PC says `Paired`, the old key stops working, with no restart. By hand, delete the device from `devices`, run `npm run device:add -- 3ds`, give it the same `write` as before, if it had one, and put the new key in `config.txt`.
 
 #### Turn it off
 
@@ -381,7 +392,7 @@ To use it again, or another console, delete `/3ds/gitaway/tailscale.state`, and 
 Until you revoke them, whoever has the SD card can, while the PC is on and they can reach it:
 
 - **With any key, also a read-only one:** read the changes of your repos and the whole history of the branch that is checked out in each one, including what was merged into it. That includes passwords or keys that were committed once and deleted in a later commit.
-- **With a key that can write:** also create commits with your name, from the changes that are already in your repos. They are signed if git signs your commits and the signing key is unlocked.
+- **With a key that can write:** in the repos where it can, also create commits with your name, from the changes that are already in your repos. They are signed if git signs your commits and the signing key is unlocked.
 
 A key that can write can't edit files, push, discard your changes on the disk or run your git hooks. It can replace [a version that you had added with git](#how-a-commit-works).
 
@@ -557,7 +568,7 @@ Errors are `{ "message": "..." }`. Those of status 409, and the 403, also have a
 | --- | --- |
 | 400 | A parameter or the body is missing or not valid |
 | 401 | The key is missing or wrong |
-| 403 | The device can only read (`read-only`) |
+| 403 | The device can only read, or can't commit in this repo (`read-only`) |
 | 404 | The repo, file or commit does not exist, or the route |
 | 409 | The commit was not made. See [the codes](#codes-of-a-refused-commit) |
 | 413 | The body is bigger than 32 KiB, sent in chunks, or in a request that can't have one |
@@ -581,13 +592,14 @@ curl -H "Authorization: Bearer $KEY" "$GITAWAY/api/repos"
 ```
 
 ```json
-{ "repos": [{ "id": "90fbbc34e82a", "name": "website", "branch": "main" }], "truncated": false, "canWrite": true }
+{ "repos": [{ "id": "90fbbc34e82a", "name": "website", "branch": "main", "canWrite": true }], "truncated": false, "canWrite": true }
 ```
 
 - `id`: identifies the repo in the other routes. It does not change unless the repo or its root is moved.
 - `name`: path from the root.
 - `branch`: `null` with a detached HEAD.
-- `canWrite`: if this device can commit.
+- `canWrite` of a repo: if this device can commit in it.
+- `canWrite` of the response: if it can commit in any of them. With `"write": true`, also when there are none.
 
 Repos that git cannot read are left out. The limit is 200 repos.
 
@@ -652,7 +664,7 @@ The limits are 64 KiB per patch and 1000 characters per line. Files over 16 MiB 
 
 ### `GET /api/commit`
 
-Says if a commit can be made, before writing its message. Only for a device that can write.
+Says if a commit can be made, before writing its message. Only for a device that can write in that repo, as the next two routes.
 
 ```bash
 SNAPSHOT=0d6be46dff75c2317f88437283de7d25  # from /api/status
@@ -790,7 +802,7 @@ As `/api/diff`, without `version`. `path` must be one of the files of that commi
 
 ### Good to know
 
-- A device with `"write": true` can commit, so this is not a read-only server.
+- A device with [`write`](#letting-a-device-commit) can commit, so this is not a read-only server.
 - Ignored files, such as a `.env` in `.gitignore`, are not listed among the changes. An untracked file that is not ignored is. A file that was committed once can be read in the history, even if it is ignored or deleted now.
 - Git runs without external diffs, converters or filters. With Git LFS, some files may appear as modified when they are not.
 

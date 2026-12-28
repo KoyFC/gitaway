@@ -1,5 +1,5 @@
 import {
-  chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
+  chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
@@ -41,7 +41,7 @@ export function parseConfig(text: string): Config {
     throw new Error("roots must be a list of absolute paths");
   }
   if (!Array.isArray(devices) || !devices.every(isDevice)) {
-    throw new Error('devices must be a list of { name, keyHash } objects, with an optional "write" that is true or false');
+    throw new Error('devices must be a list of { name, keyHash } objects, with an optional "write" that is true, false or a list of absolute paths of repos');
   }
 
   if (lan !== undefined && !isLanConfig(lan)) {
@@ -103,6 +103,10 @@ function isLanConfig(value: unknown): value is LanConfig {
     && port >= 1 && port <= 65535;
 }
 
+function isPathList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((path) => typeof path === "string" && isAbsolute(path));
+}
+
 function isDevice(value: unknown): value is Device {
   if (typeof value !== "object" || value === null) {
     return false;
@@ -110,5 +114,5 @@ function isDevice(value: unknown): value is Device {
   const { name, keyHash, write } = value as Record<string, unknown>;
 
   return typeof name === "string" && name !== "" && typeof keyHash === "string" && KEY_HASH_REGEX.test(keyHash)
-    && (write === undefined || typeof write === "boolean");
+    && (write === undefined || typeof write === "boolean" || isPathList(write));
 }

@@ -3,6 +3,7 @@ import { type AddressInfo, connect } from "node:net";
 import express from "express";
 import { DeviceAuthenticator } from "#contexts/devices/application/device.authenticator.js";
 import { generateDeviceKey, hashDeviceKey } from "#contexts/devices/application/device-key.js";
+import type { Device } from "#contexts/devices/domain/device.entity.js";
 import { HistoryController } from "#contexts/repos/application/history.controller.js";
 import { HistoryService } from "#contexts/repos/application/history.service.js";
 import { RepoController } from "#contexts/repos/application/repo.controller.js";
@@ -34,11 +35,13 @@ export function sendRaw(url: string, request: string): Promise<string> {
 }
 
 // The whole API on a free port, with one device
-export async function startTestServer(roots: string[], gitRunner = new GitRunner(), { write = false } = {}) {
+export async function startTestServer(roots: string[], gitRunner = new GitRunner(), { write = false }: { write?: boolean | string[] } = {}) {
   const key = generateDeviceKey();
+  // Returned, so that a test can change what it can do
+  const device: Device = { name: "3ds", keyHash: hashDeviceKey(key), ...(write && { write }) };
   const authenticator = new DeviceAuthenticator([
     { name: "other", keyHash: hashDeviceKey(generateDeviceKey()) },
-    { name: "3ds", keyHash: hashDeviceKey(key), ...(write && { write }) },
+    device,
   ]);
   const gitClient = new GitClient(gitRunner);
   const writeQueue = new WriteQueue();
@@ -77,5 +80,5 @@ export async function startTestServer(roots: string[], gitRunner = new GitRunner
     server.closeAllConnections();
   }
 
-  return { baseUrl, key, get, post, close, dependencies, gitClient, repoService, repoWriteService, writeQueue, writeClient };
+  return { baseUrl, key, device, get, post, close, dependencies, gitClient, repoService, repoWriteService, writeQueue, writeClient };
 }

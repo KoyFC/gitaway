@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { Device } from "#contexts/devices/domain/device.entity.js";
+import { canWriteSomewhere, type Device } from "#contexts/devices/domain/device.entity.js";
 import { PAIRING_NAME_MAX_BYTES, PIN_DIGITS } from "#contexts/devices/application/pairing.js";
 import type { Config, LanConfig } from "#utils/config.js";
 import { DISCOVERY_PORT } from "#utils/discovery.js";
@@ -18,7 +18,7 @@ export type Choice = {
   lan?: LanConfig;
   name: string;
   keyHash: string;
-  write: boolean;
+  write: boolean | string[];
   replace: boolean;
 };
 
@@ -92,7 +92,11 @@ export function applyPairing(current: Config, choice: Choice): { config: Config;
   // Without the agreement of the user, no key is replaced
   const name = replace ? choice.name : getFreeName(current.devices, choice.name);
   const { write: _, ...old } = current.devices[at] ?? {};
-  const device: Device = { ...(replace && old), name, keyHash, ...(write && { write }) };
+  const device: Device = { ...(replace && old), name, keyHash, write };
+  // Without the field, rather than with false or an empty list
+  if (!canWriteSomewhere(device)) {
+    delete device.write;
+  }
   const devices = [...current.devices];
   if (replace && at >= 0) {
     devices[at] = device;

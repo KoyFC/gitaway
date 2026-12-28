@@ -4,6 +4,8 @@ export type Repo = {
   name: string;
   // null with a detached HEAD
   branch: string | null;
+  // If the device that asks can commit in it
+  canWrite: boolean;
 }
 
 export type RepoList = {

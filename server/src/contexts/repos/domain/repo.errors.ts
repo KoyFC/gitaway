@@ -5,6 +5,13 @@ export class RepoNotFoundError extends Error {
   }
 }
 
+export class RepoReadOnlyError extends Error {
+  constructor() {
+    super("This device can't commit in this repo");
+    this.name = "RepoReadOnlyError";
+  }
+}
+
 export class FileNotChangedError extends Error {
   constructor() {
     super("The file has no changes");

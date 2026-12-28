@@ -1,7 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import type { DeviceAuthenticator } from "#contexts/devices/application/device.authenticator.js";
 import { FailedAttemptLimiter } from "#contexts/devices/application/failed-attempt.limiter.js";
-import type { Device } from "#contexts/devices/domain/device.entity.js";
+import { canWriteSomewhere, type Device } from "#contexts/devices/domain/device.entity.js";
 import { InvalidKeyError } from "#contexts/devices/domain/device.errors.js";
 import { getClientAddress } from "#utils/client-address.js";
 import { HttpError } from "#utils/http-error.js";
@@ -54,7 +54,8 @@ export function getDevice(res: Response): Device {
 }
 
 export function requireWrite(_req: Request, res: Response, next: NextFunction) {
-  if (getDevice(res).write !== true) {
+  // The repo is checked later, as it comes in the body
+  if (!canWriteSomewhere(getDevice(res))) {
     throw new HttpError(403, "This device can only read. The README explains how to let it write", "read-only");
   }
   next();

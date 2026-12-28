@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { canWriteIn } from "#contexts/devices/domain/device.entity.js";
 import type { RepoService } from "#contexts/repos/application/repo.service.js";
 import {
   CommitNotFoundError,
@@ -18,8 +19,11 @@ export class RepoController {
   constructor(private repoService: RepoService) {}
 
   async findAll(_req: Request, res: Response) {
-    const canWrite = getDevice(res).write === true;
-    res.json({ ...(await this.repoService.findAll()), canWrite });
+    const device = getDevice(res);
+    const list = await this.repoService.findAll((path) => canWriteIn(device, path));
+    // In any repo. With true, also before there is one.
+    const canWrite = device.write === true || list.repos.some((repo) => repo.canWrite);
+    res.json({ ...list, canWrite });
   }
 
   async getStatus(req: Request, res: Response) {
