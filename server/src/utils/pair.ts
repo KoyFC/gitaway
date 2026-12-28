@@ -129,7 +129,7 @@ async function main(): Promise<void> {
     const over = new AbortController();
     void run.ended.then((end) => over.abort(end));
 
-    console.log("\nOn the 3DS, press Y in Computers, and type here the PIN that it shows");
+    console.log("\nOn the 3DS, press Y in Computers, and type here the PIN that it shows. There are 3 minutes");
     const signal = AbortSignal.any([cancel.signal, over.signal]);
     for (;;) {
       let answer: string;
