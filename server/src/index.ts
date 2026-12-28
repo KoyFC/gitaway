@@ -8,13 +8,14 @@ import { RepoService } from "#contexts/repos/application/repo.service.js";
 import { RepoWriteController } from "#contexts/repos/application/repo-write.controller.js";
 import { RepoWriteService } from "#contexts/repos/application/repo-write.service.js";
 import { WriteQueue } from "#contexts/repos/application/write.queue.js";
+import { DeviceCommitFileRepository } from "#contexts/repos/infrastructure/device-commit.file.repository.js";
 import { GitHistoryClient } from "#contexts/repos/infrastructure/git-history.client.js";
 import { GitClient } from "#contexts/repos/infrastructure/git.client.js";
 import { GitRunner } from "#contexts/repos/infrastructure/git-runner.js";
 import { GitWriteClient } from "#contexts/repos/infrastructure/git-write.client.js";
 import { RepoLocationFilesystemRepository } from "#contexts/repos/infrastructure/repo-location.filesystem.repository.js";
 import { isLoopback } from "#utils/client-address.js";
-import { type Config, getConfigPath, loadServerConfig, readConfigText } from "#utils/config.js";
+import { type Config, getConfigPath, getStatePath, loadServerConfig, readConfigText } from "#utils/config.js";
 import { updateDevices, watchConfig } from "#utils/config-watcher.js";
 import { createApp } from "#utils/create-app.js";
 import { createServer } from "#utils/create-server.js";
@@ -49,7 +50,10 @@ const writeQueue = new WriteQueue();
 const repoService = new RepoService(locationRepository, gitClient, writeQueue);
 const repoController = new RepoController(repoService);
 const writeClient = new GitWriteClient(gitRunner, gitClient);
-const repoWriteService = new RepoWriteService(repoService, gitClient, writeClient, writeQueue);
+const commitRepository = new DeviceCommitFileRepository(getStatePath());
+const repoWriteService = new RepoWriteService(
+  repoService, gitClient, writeClient, writeQueue, (commit) => commitRepository.add(commit),
+);
 const repoWriteController = new RepoWriteController(repoWriteService);
 
 const historyController = new HistoryController(new HistoryService(repoService, new GitHistoryClient(gitRunner)));

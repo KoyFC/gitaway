@@ -177,6 +177,12 @@ With `true` it applies to **every repo under `roots`**, also to the ones that ar
 
 An empty list is the same as no `write`. To take the permission back, remove the repo from the list, or delete `write` (or set it to `false`). None of this needs a restart. Read [If you lose the console](#if-you-lose-the-console) before turning it on.
 
+### History of commits
+
+The server keeps the last 500 commits or so that your devices made: date, device, name of the repo, branch, full hash and title, the first line of the message up to 200 characters. It never has keys or their hashes.
+
+It is in `~/.local/state/gitaway/commits.jsonl` (under `XDG_STATE_HOME`, if you set it), one commit per line, and only you can read it. With `GITAWAY_CONFIG`, it is `commits.jsonl` beside that config. `GITAWAY_STATE` sets another path for the file. You can delete it at any time. A commit is made even if it can't be written there, and the server says why.
+
 ## Using the 3DS client
 
 You need a 3DS that can run homebrew. The console joins your Tailscale network as one more device, so it works at home and on any other Wi-Fi without changing anything. No port is opened in the router. At home, it can also connect to the PC through [the local network](#local-network), with or without Tailscale.

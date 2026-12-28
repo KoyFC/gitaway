@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { canWriteIn, type Device } from "#contexts/devices/domain/device.entity.js";
 import { cutFiles, getFileState, type RepoService } from "#contexts/repos/application/repo.service.js";
 import type { WriteQueue } from "#contexts/repos/application/write.queue.js";
+import type { DeviceCommit } from "#contexts/repos/domain/device-commit.entity.js";
 import { GitTimeoutError, RepoReadOnlyError, RepoWriteError } from "#contexts/repos/domain/repo.errors.js";
 import { getFileStat, getFileVersion, getSnapshot } from "#contexts/repos/infrastructure/file-version.js";
 import type { GitClient } from "#contexts/repos/infrastructure/git.client.js";
@@ -17,6 +18,8 @@ const REPLACEMENT_CHARACTER = "\ufffd";
 const NO_OID_REGEX = /^0+$/;
 // The oldest ones are forgotten
 const MAX_CANCELLED = 1000;
+// In code points, for the history
+const MAX_TITLE_LENGTH = 200;
 // The ones that run when committing, or when moving the branch. write-tree runs
 // post-index-change if it is set in the config, whatever core.hooksPath says.
 const COMMIT_HOOKS = [
@@ -55,6 +58,8 @@ export class RepoWriteService {
     private gitClient: GitClient,
     private writeClient: GitWriteClient,
     private queue: WriteQueue,
+    // Told about each commit that is made
+    private onCommit?: (commit: DeviceCommit) => void,
   ) {}
 
   // Tells whether it can be committed, before writing the message
@@ -90,7 +95,7 @@ export class RepoWriteService {
       let folder: string | undefined;
       try {
         folder = await mkdtemp(join(tmpdir(), "gitaway-commit-"));
-        const hash = await this.createCommit(path, name, request, join(folder, "index"), abort.signal);
+        const hash = await this.createCommit(path, name, device.name, request, join(folder, "index"), abort.signal);
         console.log(`Commit ${hash} in ${name} from ${device.name}`);
         return hash;
       } finally {
@@ -131,6 +136,7 @@ export class RepoWriteService {
   private async createCommit(
     path: string,
     name: string,
+    device: string,
     { snapshot, files, message, operation }: CommitRequest,
     indexFile: string,
     signal: AbortSignal,
@@ -227,7 +233,19 @@ export class RepoWriteService {
       }
     }
 
+    // Now that the commit exists, and before anything else can fail
+    this.record({ date: new Date().toISOString(), device, repo: name, branch, hash: commit, title: getTitle(cleaned) });
+
     return this.writeClient.getShortHash(path, commit);
+  }
+
+  // The commit is made, so the client is told even if it can't be written down
+  private record(commit: DeviceCommit): void {
+    try {
+      this.onCommit?.(commit);
+    } catch (error) {
+      console.error(`Can't add the commit to the history: ${error instanceof Error ? error.message : error}`);
+    }
   }
 
   // What has to be true whatever the chosen files are. The order matters.
@@ -332,6 +350,11 @@ export class RepoWriteService {
       await orGitFailed(() => Promise.reject(error));
     }
   }
+}
+
+function getTitle(message: string): string {
+  const [line = ""] = message.split("\n");
+  return [...line].slice(0, MAX_TITLE_LENGTH).join("");
 }
 
 function checkPermission(device: Device, path: string): void {

@@ -5,7 +5,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { loadServerConfig, parseConfig, readConfig, writeConfig } from "#utils/config.js";
+import { getStatePath, loadServerConfig, parseConfig, readConfig, writeConfig } from "#utils/config.js";
 
 const dir = mkdtempSync(join(tmpdir(), "gitaway-config-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -114,4 +114,32 @@ test("a config that can't be written leaves no temporary file", () => {
 
   assert.throws(() => writeConfig(join(folder, "config.json"), { roots: [], devices: [] }));
   assert.deepEqual(readdirSync(folder), ["config.json"]);
+});
+
+test("the history is where GITAWAY_STATE says, beside a given config, or in the state folder", (t) => {
+  const names = ["GITAWAY_STATE", "GITAWAY_CONFIG", "XDG_STATE_HOME", "HOME"];
+  const saved = names.map((name) => [name, process.env[name]] as const);
+  t.after(() => {
+    for (const [name, value] of saved) {
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
+    }
+  });
+  for (const name of names) {
+    delete process.env[name];
+  }
+  process.env.HOME = dir;
+
+  assert.equal(getStatePath(), join(dir, ".local", "state", "gitaway", "commits.jsonl"));
+  process.env.XDG_STATE_HOME = "";
+  assert.equal(getStatePath(), join(dir, ".local", "state", "gitaway", "commits.jsonl"));
+  process.env.XDG_STATE_HOME = join(dir, "state");
+  assert.equal(getStatePath(), join(dir, "state", "gitaway", "commits.jsonl"));
+  process.env.GITAWAY_CONFIG = join(dir, "other", "config.json");
+  assert.equal(getStatePath(), join(dir, "other", "commits.jsonl"));
+  process.env.GITAWAY_STATE = join(dir, "history.jsonl");
+  assert.equal(getStatePath(), join(dir, "history.jsonl"));
 });

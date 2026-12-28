@@ -11,6 +11,7 @@ import { RepoService } from "#contexts/repos/application/repo.service.js";
 import { RepoWriteController } from "#contexts/repos/application/repo-write.controller.js";
 import { RepoWriteService } from "#contexts/repos/application/repo-write.service.js";
 import { WriteQueue } from "#contexts/repos/application/write.queue.js";
+import type { DeviceCommit } from "#contexts/repos/domain/device-commit.entity.js";
 import { GitHistoryClient } from "#contexts/repos/infrastructure/git-history.client.js";
 import { GitClient } from "#contexts/repos/infrastructure/git.client.js";
 import { GitRunner } from "#contexts/repos/infrastructure/git-runner.js";
@@ -35,7 +36,10 @@ export function sendRaw(url: string, request: string): Promise<string> {
 }
 
 // The whole API on a free port, with one device
-export async function startTestServer(roots: string[], gitRunner = new GitRunner(), { write = false }: { write?: boolean | string[] } = {}) {
+export async function startTestServer(roots: string[], gitRunner = new GitRunner(), { write = false, onCommit }: {
+  write?: boolean | string[];
+  onCommit?: (commit: DeviceCommit) => void;
+} = {}) {
   const key = generateDeviceKey();
   // Returned, so that a test can change what it can do
   const device: Device = { name: "3ds", keyHash: hashDeviceKey(key), ...(write && { write }) };
@@ -48,7 +52,7 @@ export async function startTestServer(roots: string[], gitRunner = new GitRunner
   const repoService = new RepoService(new RepoLocationFilesystemRepository(roots), gitClient, writeQueue);
   const repoController = new RepoController(repoService);
   const writeClient = new GitWriteClient(gitRunner, gitClient);
-  const repoWriteService = new RepoWriteService(repoService, gitClient, writeClient, writeQueue);
+  const repoWriteService = new RepoWriteService(repoService, gitClient, writeClient, writeQueue, onCommit);
   const repoWriteController = new RepoWriteController(repoWriteService);
 
   const historyController = new HistoryController(new HistoryService(repoService, new GitHistoryClient(gitRunner)));

@@ -25,6 +25,19 @@ export function getConfigPath(): string {
   return process.env.GITAWAY_CONFIG ?? join(homedir(), ".config", "gitaway", "config.json");
 }
 
+// Where the history of commits is kept. Beside a config of another place, so that trying
+// it doesn't write in the real history.
+export function getStatePath(): string {
+  const { GITAWAY_STATE, GITAWAY_CONFIG, XDG_STATE_HOME } = process.env;
+  if (GITAWAY_STATE) {
+    return GITAWAY_STATE;
+  }
+  if (GITAWAY_CONFIG !== undefined) {
+    return join(dirname(GITAWAY_CONFIG), "commits.jsonl");
+  }
+  return join(XDG_STATE_HOME || join(homedir(), ".local", "state"), "gitaway", "commits.jsonl");
+}
+
 export function parseConfig(text: string): Config {
   let data: unknown;
   try {
