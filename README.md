@@ -6,7 +6,7 @@ A Nintendo 3DS homebrew app for checking and tweaking the code on your PC while 
 
 You can view the changes and the history of the repos of your PC on the 3DS, at home or away from it, and commit from it. The connection is encrypted with [Tailscale](https://tailscale.com), or with TLS in [the local network](#local-network). A device can only read until you [let it write](#letting-a-device-commit).
 
-- **Server:** lists repos, changed files, diffs and past commits, and creates commits.
+- **Server:** lists repos, changed files, diffs and past commits, and creates commits. It can [run as a service](#run-it-as-a-service) that starts when you log in, and it is set up from [a local page](#the-web-page).
 - **3DS client:** shows them, with colors for the added and removed lines, and lets you choose what goes in a commit.
 
 Editing files is not possible yet.
@@ -32,14 +32,15 @@ Not built yet. The idea is that one computer that is always on, such as a mini P
 - It does not keep copies of the repos to commit on: the same work could then change in two places at once.
 - It would have access to every computer, and a copy of part of the code, so it is the one to protect the most.
 
-## Planned: a service with a web page
+## Planned: more for the service
 
-The idea is to install the server once and set it up without editing files, as [Sunshine](https://github.com/LizardByte/Sunshine) does. Linux first. [The local page](#the-web-page) already sets up the server: installing it as a service is still to do.
+[Running it as a service](#run-it-as-a-service) and [its page](#the-web-page) work on Linux. Not built yet:
 
-1. **Start by itself:** a systemd service of the user, not of root, so that it uses the same git settings and keys.
-2. **Maybe later:** a tray icon to see if it is running and open the page, and a package that does not need Node installed.
+- **A computer without a screen:** the page can give write permission, so only the PC itself can open it. Such a computer needs another safe way in, still to be decided.
+- **A tray icon** to see if it is running and to open the page.
+- **A package that does not need Node** installed.
 
-The web page can give write permission, so only the PC itself can open it. A computer without a screen needs another safe way in, still to be decided. A full native interface is not planned, as it would repeat the web page.
+A full native interface is not planned, as it would repeat the web page.
 
 ## Structure
 
@@ -49,6 +50,7 @@ The web page can give write permission, so only the PC itself can open it. A com
 ## Requirements
 
 - **Server:** Node 24 or later, npm and git. Committing needs a git with `git hook list` (tested with 2.56.1): with an older one, the app says to update git.
+- **Running it as a service:** also systemd for your user, as most desktop distributions have. zenity or kdialog are only needed to choose a folder with a window.
 - **3DS client:** devkitPro with devkitARM, libctru, citro2d, citro3d and the 3DS tools, with the `DEVKITPRO` and `DEVKITARM` variables set. The first build also needs git, curl, CMake and Internet access, to download [its libraries](#libraries-of-the-3ds-client).
 - **Connection:** a Tailscale account, with Tailscale running on the PC. To use it only at home, [the local network](#local-network) is enough.
 
@@ -63,12 +65,81 @@ npm test       # type-check and run the tests
 npm run check  # type-check only
 npm run pair   # add a console with the PIN that it shows
 npm run page   # open the local page of the running server
+npm run service:install    # install or update it as a service
+npm run service:uninstall  # remove that service
 npm run device:add -- <name>  # or create a key to copy by hand
 npm run build  # compile to dist/
 npm start      # run the compiled code
 ```
 
 Without a config file the server starts with no folders and no devices: `npm run pair` writes it, or see [Configuration](#configuration).
+
+## Run it as a service
+
+Install the server once, and it starts by itself. It is a systemd service of your user, not of root, so it uses your git settings and your keys. From `server/`:
+
+```bash
+npm ci
+npm run service:install
+```
+
+It copies what it needs to `~/.local/share/gitaway/app`, so the repo is not used after that, and writes these files:
+
+| File | What it is |
+| --- | --- |
+| `~/.config/systemd/user/gitaway.service` | The service |
+| `~/.local/bin/gitaway` | The command |
+| `~/.local/share/applications/gitaway.desktop` | The entry of the menu of applications |
+
+If you set them, `XDG_CONFIG_HOME` moves the service file, and `XDG_DATA_HOME` the copy of the program and the menu entry. The config and the history are [where they are without the service](#configuration).
+
+It runs nothing as root, and refuses to replace a file or a folder that it did not create. If `npm run dev` or `npm start` is running, stop it first.
+
+- **Open it:** choose **gitaway** in the menu of applications, or run `gitaway`, which opens [the page](#the-web-page). If `~/.local/bin` is not in your `PATH`, the installer says so: add it, or run `~/.local/bin/gitaway`. If the service is stopped, the command starts it. From the menu there is no terminal, so what fails is said in a notification, if `notify-send` is there.
+- **Update it:** run the same two commands with the new code. The old server runs until the new one is ready. If the new one does not stay running, the previous one is put back.
+- **Logs:** what the server prints, which this README mentions in other parts, is in `journalctl --user -u gitaway` (`-f` follows it). `systemctl --user status gitaway` says if it is running.
+- **Stop it:** `systemctl --user stop gitaway`, until the next time you log in or run `gitaway`. Do it before `npm run dev`, as both use port 8420. A commit that is being made [ends first](#how-a-commit-works); systemd waits up to a minute.
+- **Uninstall it:** `gitaway uninstall`, or `npm run service:uninstall` from `server/`. It removes the service and the program, and then asks if it must delete `config.json` and the history of commits too. The default is no, and without a terminal they are kept: a new install uses them again. If you delete them, your devices have to be [paired](#pairing-at-home) again. If `config.json` is a link, only the link is deleted.
+
+### When it runs
+
+It starts when you log in, and stops when you log out. To have it running from the start of the PC, also with no session open:
+
+```bash
+loginctl enable-linger "$USER"    # undo it with: loginctl disable-linger "$USER"
+```
+
+This applies to all the services of your user, not only to gitaway, and it has limits:
+
+- Without a desktop session there is no page to open on the PC, and no window to choose a folder.
+- An agent that starts or is unlocked when you log in, as for signing, is not there until you do.
+- A home that is only decrypted when you log in can't be read before that.
+- The PC still has to be on and not sleeping.
+
+### Differences from running it in a terminal
+
+The service does not have the environment of your terminal:
+
+- **`GITAWAY_` variables** are not used: it reads `~/.config/gitaway/config.json` and listens on the usual ports. The installer warns if one is set.
+- **`XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `GNUPGHOME`** are copied as they are when you install it. Install it again if you change them.
+- **`PATH`** only has the folders of `node` and `git` and the usual ones of the system.
+- **Node** is the one that installed it. With nvm or fnm, removing that version stops the service from starting: run `npm run service:install` again with the new one.
+
+### Signing commits
+
+If git signs your commits, the service needs an agent that it can reach, and that does not have to ask in a terminal:
+
+- **GPG:** `gpg-agent` is found on its own. A key with a password needs a graphical `pinentry`, or to be already unlocked.
+- **SSH** (`gpg.format=ssh`): the service needs `SSH_AUTH_SOCK`. Check it with `systemctl --user show-environment`. If it is not there, `systemctl --user edit gitaway` and add the socket of your agent, which `echo "$SSH_AUTH_SOCK"` shows in a terminal:
+
+  ```ini
+  [Service]
+  Environment=SSH_AUTH_SOCK=%t/ssh-agent.socket
+  ```
+
+  `%t` is `/run/user/<your id>`. Then `systemctl --user restart gitaway`. The key has to be added to the agent (`ssh-add`), as the server never asks for its password. Uninstalling does not remove what you added with `edit`.
+
+If it can't sign, the console says that the commit could not be signed.
 
 3DS client, from `3ds/`:
 
@@ -99,7 +170,7 @@ The console and the PC agree on a key with a 6-digit PIN. No file has to be made
 5. In **Computers**, press Y. The console finds the PC and shows a PIN.
 6. Type the PIN on the PC. 3 wrong ones end it.
 7. When the PC says that the PIN is right, press A on the console, within 2 minutes. **Only then.** The console saves the key in `/3ds/gitaway/config.txt`, and the PC in `config.json`.
-8. The server is another command. If it is not running, start it from `server/`:
+8. Pairing does not start the server. If it [runs as a service](#run-it-as-a-service), it is already running. Otherwise start it from `server/`:
 
    ```bash
    npm run dev
@@ -145,7 +216,7 @@ The config is in `~/.config/gitaway/config.json`, outside the repo so that it ca
    }
    ```
 
-3. Start the server with `npm run dev`, or with `npm run build` and `npm start`.
+3. Start the server with `npm run dev`, or with `npm run build` and `npm start`, or [install it as a service](#run-it-as-a-service).
 
 The server also starts without that file, with no folders and no devices, and reads it when it appears. To add a console, [pair it](#pairing-at-home). To do it without pairing, create the file by hand with a folder in `roots`:
 
@@ -192,7 +263,7 @@ It is in `~/.local/state/gitaway/commits.jsonl` (under `XDG_STATE_HOME`, if you 
 
 ## The web page
 
-A running server has a page that only this PC can open. From `server/`:
+A running server has a page that only this PC can open. With [the service](#run-it-as-a-service) installed, choose **gitaway** in the menu of applications or run `gitaway`. Without it, from `server/`:
 
 ```bash
 npm run page
@@ -211,7 +282,7 @@ It opens your browser with a link that works once and for a minute. In a termina
 
 A change is saved in `config.json` and applied at once, keeping what the page does not know. If the file changed since the page read it, nothing is saved: check it and try again. If the file is not valid, the page says so, shows what the server is still using and does not write over it.
 
-The page is on `127.0.0.1:8423`, whatever `GITAWAY_HOST` says. `GITAWAY_PAGE_PORT` changes the port, for the server and for `npm run page`. It needs `XDG_RUNTIME_DIR`, which a normal session has. Without it, or with the port in use, the server says so and runs without the page.
+The page is on `127.0.0.1:8423`, whatever `GITAWAY_HOST` says. `GITAWAY_PAGE_PORT` changes the port, for the server and for `npm run page`, but not for the service or `gitaway`, which always use 8423. It needs `XDG_RUNTIME_DIR`, which a normal session has. Without it, or with the port in use, the server says so and runs without the page.
 
 | It protects from | How |
 | --- | --- |
@@ -247,7 +318,7 @@ You need a 3DS that can run homebrew. The console joins your Tailscale network a
 ### On the PC
 
 1. [Pair the console](#pairing-at-home), or follow [Configuration](#configuration) to create a key for it and choose your folders.
-2. Start the server from `server/`, with `npm run dev` or `npm start`.
+2. [Install it as a service](#run-it-as-a-service), or start the server from `server/` with `npm run dev` or `npm start`.
 3. Let Tailscale pass its connections to the server. This is kept after restarting the PC:
 
    ```bash
@@ -357,7 +428,7 @@ sudo firewall-cmd --permanent --zone=<zone> --add-port=8421-8422/tcp --add-port=
 sudo firewall-cmd --reload
 ```
 
-With another firewall, allow those ports.
+With another firewall, allow those ports. Installing the service changes nothing in the firewall either.
 
 Port 8422 can stay open, as nothing listens there when no device is being paired. To close it, delete the rules that include it (`delete` before `allow` in ufw; `--remove-port` instead of `--add-port` in firewalld, and then `--reload`) and add them again for 8421 only. With your own `port`, 8422 may have a rule of its own, which is the only one to delete.
 
@@ -445,6 +516,7 @@ A key that can write can't edit files, push, discard your changes on the disk or
 ### What is exposed
 
 - **To the Internet:** nothing.
+- **When:** while the server runs. [As a service](#run-it-as-a-service), that is all the time that you are logged in, also the local network if it is on; with linger, all the time that the PC is on.
 - **To other users and programs of this PC:** the API, which needs a key, and [the local page](#the-web-page), which needs a session.
 - **To your local network:** nothing, unless you turn on [the local network](#what-others-in-your-network-can-see-and-do), use `allow_http`, or are [pairing](#what-others-in-your-network-can-see-and-do).
 - **To the devices of your Tailscale network that the rules allow:** without a key, only `/api/health`, which just says that it works, and errors. After several wrong keys, the next ones are rejected for a while, and only the right key is accepted. The size and the duration of the requests are limited.
